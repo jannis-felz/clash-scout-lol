@@ -58,6 +58,8 @@ describe('Backend HTTP API integration tests', () => {
     const body = await res.json();
     assert.equal(body.ok, true);
     assert.equal(body.isDesktop, true);
+    assert.equal(typeof body.appVersion, 'string');
+    assert.ok(body.appVersion.length > 0);
     assert.equal(typeof body.ddragonVersion, 'string');
     assert.ok(body.ddragonVersion.length > 0);
   });

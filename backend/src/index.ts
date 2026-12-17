@@ -15,6 +15,7 @@ export interface StartServerOptions {
   dataDir?: string;
   publicDir?: string;
   isDesktop?: boolean;
+  appVersion?: string;
   enableLcuWatcher?: boolean;
   onLcuStatusChange?: (status: LcuStatus) => void;
 }
@@ -32,7 +33,10 @@ export async function startClashScoutServer(
     origin: true,
   });
 
-  await registerRoutes(app, { isDesktop: options.isDesktop });
+  await registerRoutes(app, {
+    isDesktop: options.isDesktop,
+    appVersion: options.appVersion,
+  });
 
   const publicDir = options.publicDir || path.join(process.cwd(), 'public');
   if (fs.existsSync(publicDir)) {

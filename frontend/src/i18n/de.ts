@@ -214,4 +214,18 @@ export const de: Record<TranslationKeys, string> = {
   objectiveFocusGrubs: 'Grubs-/Herald-Fokus',
   objectiveFocusDragon: 'Drachen-Fokus',
   objectiveFocusBalanced: 'Ausgeglichene Objectives',
+
+  // About Modal
+  about: 'Über',
+  aboutTitle: 'Über ClashScout',
+  aboutVersionLabel: 'App-Version',
+  aboutPatchLabel: 'Data Dragon Patch',
+  aboutModeLabel: 'Modus',
+  aboutModeDesktop: 'Windows Desktop-App',
+  aboutModeWeb: 'Web / Browser',
+  aboutAutoUpdateInfo:
+    'Prüft automatisch 5 Sek. nach Start sowie alle 4 Stunden im Hintergrund auf neue GitHub-Releases. Geladene Updates werden beim Neustart oder Beenden über das Tray installiert.',
+  aboutCheckUpdatesBtn: 'Nach Updates suchen',
+  aboutCheckingUpdates: 'Prüfe...',
+  aboutOpenReleases: 'GitHub Releases',
 };

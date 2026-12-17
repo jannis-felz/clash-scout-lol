@@ -3,6 +3,7 @@ import {
   autoUpdater as nativeAutoUpdater,
   BrowserWindow,
   dialog,
+  ipcMain,
   Menu,
   nativeImage,
   Notification,
@@ -338,6 +339,7 @@ app.whenReady().then(async () => {
       dataDir: string;
       publicDir: string;
       isDesktop: boolean;
+      appVersion?: string;
       enableLcuWatcher: boolean;
       onLcuStatusChange: (s: LcuStatusLike) => void;
     }) => Promise<BackendServerHandle>;
@@ -349,11 +351,21 @@ app.whenReady().then(async () => {
     dataDir: path.join(app.getPath('userData'), 'data'),
     publicDir: path.join(__dirname, '..', 'app-public'),
     isDesktop: true,
+    appVersion: app.getVersion(),
     enableLcuWatcher: true,
     onLcuStatusChange: (status) => {
       latestLcu = status;
       updateTrayMenu();
     },
+  });
+
+  ipcMain.handle('clashscout:check-updates', async () => {
+    if (!app.isPackaged) {
+      return { ok: false, reason: 'dev' };
+    }
+    manualUpdateCheck = true;
+    void autoUpdater.checkForUpdates().catch(() => {});
+    return { ok: true };
   });
 
   createTray();

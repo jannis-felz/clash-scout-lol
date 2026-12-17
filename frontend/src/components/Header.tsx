@@ -1,4 +1,4 @@
-import { Download, Gamepad2, Search, Settings, Swords } from 'lucide-react';
+import { Download, Gamepad2, Info, Search, Settings, Swords } from 'lucide-react';
 import React from 'react';
 import { useI18n } from '../i18n';
 import { LcuStatus } from '../types';
@@ -11,6 +11,7 @@ interface HeaderProps {
   lcuStatus: LcuStatus;
   isDesktop?: boolean;
   onOpenSettings: () => void;
+  onOpenAbout: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -19,6 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   lcuStatus,
   isDesktop,
   onOpenSettings,
+  onOpenAbout,
 }) => {
   const { lang, setLang, t } = useI18n();
 
@@ -147,6 +149,17 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Settings className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t('settings')}</span>
+          </button>
+
+          {/* About */}
+          <button
+            type="button"
+            onClick={onOpenAbout}
+            title={t('about')}
+            className="flex items-center gap-1.5 rounded-md border border-[#1E3554] bg-[#0F1B2E] px-2.5 py-1.5 text-xs font-semibold text-[#A09B8C] transition hover:border-[#C8AA6E]/50 hover:text-[#F0E6D2]"
+          >
+            <Info className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t('about')}</span>
           </button>
         </div>
       </div>
