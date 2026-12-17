@@ -958,10 +958,14 @@ async function scoutTeamInternal(
 
   let earlyTendencies = undefined;
   if (timelines.length > 0) {
-    const tlAnalysis = analyzeTeamTimelines(players, timelines);
+    const tlAnalysis = analyzeTeamTimelines(players, timelines, allTeamMatchesMap);
     earlyTendencies = tlAnalysis.earlyTendencies;
     for (const pl of players) {
       if (!pl.puuid) continue;
+      const laningStats = tlAnalysis.laningStatsByPuuid[pl.puuid];
+      if (laningStats) {
+        pl.laningStats = laningStats;
+      }
       const extraBadges = tlAnalysis.badgesByPuuid[pl.puuid];
       if (!extraBadges || extraBadges.length === 0) continue;
       for (const b of extraBadges) {

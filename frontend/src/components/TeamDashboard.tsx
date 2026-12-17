@@ -1,4 +1,4 @@
-import { Check, Compass, Copy, ExternalLink, Loader2, RefreshCw, Send, Shield, Swords } from 'lucide-react';
+import { Check, Compass, Copy, ExternalLink, Loader2, RefreshCw, Send, Shield, Sparkles, Swords } from 'lucide-react';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildOpGgMultiUrl,
@@ -20,6 +20,7 @@ import {
   TeamScoutingResult,
 } from '../types';
 import { BanPlanner } from './BanPlanner';
+import { LiveDraftAssistant } from './LiveDraftAssistant';
 import { PlayerCard } from './PlayerCard';
 import { SelfScoutPanel } from './SelfScoutPanel';
 import { SynergyBar } from './SynergyBar';
@@ -69,11 +70,13 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
   const [copiedDiscord, setCopiedDiscord] = useState(false);
   const [postingDiscord, setPostingDiscord] = useState(false);
   const [discordPostState, setDiscordPostState] = useState<'idle' | 'sent' | 'error'>('idle');
+  const [simulatingDraft, setSimulatingDraft] = useState(false);
   const saveTimerRef = useRef<number | null>(null);
   const detailsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setExpandedMatch(null);
+    setSimulatingDraft(false);
     let active = true;
     fetchTeamDraft(team.teamId)
       .then((loaded) => {
@@ -226,6 +229,42 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
     return map;
   }, [scouting?.synergyPairs]);
 
+  const simulatedChampSelect = useMemo<ChampSelectState | null>(() => {
+    if (!simulatingDraft || !scouting || team.isOwnTeam) return null;
+    const pickedRoles = new Set(['TOP', 'JUNGLE', 'BOTTOM']);
+    const enemyPicks = scouting.players
+      .filter((p) => pickedRoles.has(p.position))
+      .map((p, idx) => {
+        const champ = p.recentChampions.clash[0] || p.recentChampions.ranked[0];
+        return {
+          cellId: 6 + idx,
+          championId: champ?.championId || 0,
+          championPickIntent: 0,
+          assignedPosition: p.position,
+          completed: Boolean(champ?.championId),
+        };
+      })
+      .filter((slot) => slot.championId > 0);
+    const enemyPickIds = new Set(enemyPicks.map((s) => s.championId));
+    const simBans = scouting.banSuggestions
+      .filter((s) => !enemyPickIds.has(s.championId))
+      .slice(0, 2)
+      .map((s) => s.championId);
+
+    return {
+      active: true,
+      phase: 'BAN_PICK',
+      timeLeftMs: 24_000,
+      myTeamBans: simBans.slice(0, 1),
+      theirTeamBans: simBans.slice(1, 2),
+      myTeamPicks: [],
+      theirTeamPicks: enemyPicks,
+      updatedAt: Date.now(),
+    };
+  }, [simulatingDraft, scouting, team.isOwnTeam]);
+
+  const effectiveChampSelect = champSelect?.active ? champSelect : simulatedChampSelect;
+
   const playersToRender =
     scouting?.players ||
     team.members.map((m) => ({
@@ -369,8 +408,37 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
                 </>
               )}
             </button>
+            {!team.isOwnTeam && !champSelect?.active && scouting && (
+              <button
+                type="button"
+                onClick={() => setSimulatingDraft((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                  simulatingDraft
+                    ? 'border-[#0AC8B9] bg-[#0AC8B9]/20 text-[#0AC8B9]'
+                    : 'border-[#1E3554] bg-[#091428] text-[#A09B8C] hover:border-[#0AC8B9]/60 hover:text-[#0AC8B9]'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {simulatingDraft ? t('liveDraftStopSimBtn') : t('liveDraftSimulateBtn')}
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Live Draft Phase-2 Assistant (Ticket 08) */}
+        {!team.isOwnTeam && scouting && effectiveChampSelect?.active && (
+          <div className="mt-4">
+            <LiveDraftAssistant
+              champSelect={effectiveChampSelect}
+              scouting={scouting}
+              allChampions={allChampions}
+              ddragonVersion={ddragonVersion}
+              isSimulated={!champSelect?.active && simulatingDraft}
+              onAddBan={handleAddBan}
+              onStopSimulation={() => setSimulatingDraft(false)}
+            />
+          </div>
+        )}
 
         {/* Ban Planner or Self-Scout + Team Note */}
         <div className="mt-4 grid grid-cols-1 gap-3 xl:grid-cols-3">
@@ -386,7 +454,7 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
                 suggestions={scouting?.banSuggestions || []}
                 allChampions={allChampions}
                 ddragonVersion={ddragonVersion}
-                champSelect={champSelect}
+                champSelect={effectiveChampSelect}
                 onChangeBans={handleChangeBans}
               />
             )}
@@ -430,6 +498,15 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
                   <span className="rounded bg-[#0A1428] px-1.5 py-0.5 text-[#0AC8B9]">
                     {t('earlyGankFocus')}: {scouting.earlyTendencies.preferredGankLane} (
                     {scouting.earlyTendencies.preferredGankSharePct}%)
+                  </span>
+                )}
+                {scouting.earlyTendencies.objectiveFocus && (
+                  <span className="rounded bg-[#0A1428] px-1.5 py-0.5 text-[#C8AA6E]">
+                    {scouting.earlyTendencies.objectiveFocus === 'GRUBS_HERALD'
+                      ? t('objectiveFocusGrubs')
+                      : scouting.earlyTendencies.objectiveFocus === 'DRAGON'
+                      ? t('objectiveFocusDragon')
+                      : t('objectiveFocusBalanced')}
                   </span>
                 )}
               </div>

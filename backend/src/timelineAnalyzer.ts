@@ -1,6 +1,9 @@
 import {
+  CachedMatchSummary,
   CachedTimelineSummary,
   ClashPosition,
+  ObjectiveFocus,
+  PlayerLaningStats,
   PlayerScoutingData,
   TeamEarlyTendencies,
   WarnBadge,
@@ -19,6 +22,9 @@ export interface RawRiotTimelineDto {
         string,
         {
           participantId: number;
+          totalGold?: number;
+          minionsKilled?: number;
+          jungleMinionsKilled?: number;
           position?: { x: number; y: number };
         }
       >;
@@ -26,9 +32,11 @@ export interface RawRiotTimelineDto {
         type: string;
         timestamp: number;
         killerId?: number;
+        killerTeamId?: number;
         victimId?: number;
         assistingParticipantIds?: number[];
         creatorId?: number;
+        monsterType?: string;
         position?: { x: number; y: number };
       }>;
     }>;
@@ -41,6 +49,10 @@ const JUNGLE_START_MAX_MS = 150_000;
 const INVADE_CUTOFF_MS = 95_000;
 const GANK_MIN_MS = 120_000;
 const GANK_MAX_MS = 600_000;
+const MIN15_MIN_MS = 880_000;
+const MIN15_MAX_MS = 930_000;
+const MIN15_TARGET_MS = 900_000;
+const OBJECTIVE_CUTOFF_MS = 960_000;
 
 export function parseTimelineDtoToCached(
   matchId: string,
@@ -54,6 +66,9 @@ export function parseTimelineDtoToCached(
   const frames = dto.info?.frames || [];
   const earlyFrames: CachedTimelineSummary['earlyFrames'] = [];
   const earlyEvents: CachedTimelineSummary['earlyEvents'] = [];
+  const earlyObjectives: NonNullable<CachedTimelineSummary['earlyObjectives']> = [];
+  let min15Frame: CachedTimelineSummary['min15Frame'] | undefined;
+  let bestMin15Delta = Infinity;
 
   for (const frame of frames) {
     if (frame.timestamp <= EARLY_CUTOFF_MS) {
@@ -75,7 +90,49 @@ export function parseTimelineDtoToCached(
       });
     }
 
+    if (frame.timestamp >= MIN15_MIN_MS && frame.timestamp <= MIN15_MAX_MS) {
+      const delta = Math.abs(frame.timestamp - MIN15_TARGET_MS);
+      if (delta < bestMin15Delta) {
+        const snapshot: Record<number, { totalGold: number; cs: number }> = {};
+        for (const pf of Object.values(frame.participantFrames || {})) {
+          if (pf && typeof pf.participantId === 'number' && typeof pf.totalGold === 'number') {
+            snapshot[pf.participantId] = {
+              totalGold: pf.totalGold,
+              cs: (pf.minionsKilled || 0) + (pf.jungleMinionsKilled || 0),
+            };
+          }
+        }
+        if (Object.keys(snapshot).length > 0) {
+          bestMin15Delta = delta;
+          min15Frame = snapshot;
+        }
+      }
+    }
+
     for (const ev of frame.events || []) {
+      if (
+        ev.type === 'ELITE_MONSTER_KILL' &&
+        ev.timestamp <= OBJECTIVE_CUTOFF_MS &&
+        (ev.monsterType === 'HORDE' ||
+          ev.monsterType === 'RIFTHERALD' ||
+          ev.monsterType === 'DRAGON')
+      ) {
+        const killerTeamId: 100 | 200 =
+          ev.killerTeamId === 200
+            ? 200
+            : ev.killerTeamId === 100
+            ? 100
+            : ev.killerId && ev.killerId >= 6
+            ? 200
+            : 100;
+        earlyObjectives.push({
+          timestamp: ev.timestamp,
+          monsterType: ev.monsterType,
+          killerTeamId,
+          killerId: typeof ev.killerId === 'number' ? ev.killerId : undefined,
+        });
+      }
+
       if (ev.timestamp > EARLY_CUTOFF_MS) continue;
       if (ev.type !== 'CHAMPION_KILL' && ev.type !== 'WARD_PLACED') continue;
 
@@ -101,12 +158,14 @@ export function parseTimelineDtoToCached(
   }
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     matchId: matchId || dto.metadata?.matchId || '',
     frameInterval: dto.info?.frameInterval ?? 60_000,
     participants,
     earlyFrames,
     earlyEvents,
+    min15Frame,
+    earlyObjectives,
   };
 }
 
@@ -123,10 +182,12 @@ function isDeepInEnemyJungle(
 
 export function analyzeTeamTimelines(
   players: PlayerScoutingData[],
-  timelines: CachedTimelineSummary[]
+  timelines: CachedTimelineSummary[],
+  matchesById?: Map<string, CachedMatchSummary>
 ): {
   earlyTendencies: TeamEarlyTendencies;
   badgesByPuuid: Record<string, WarnBadge[]>;
+  laningStatsByPuuid: Record<string, PlayerLaningStats>;
 } {
   const playerByPuuid = new Map<string, PlayerScoutingData>();
   for (const player of players) {
@@ -146,11 +207,15 @@ export function analyzeTeamTimelines(
   let botStartCount = 0;
   let invadeMatches = 0;
   let gankKills = 0;
+  let voidgrubTotal = 0;
+  let heraldTotal = 0;
+  let dragonTotal = 0;
   const gankCounts: Record<'TOP' | 'MIDDLE' | 'BOTTOM', number> = {
     TOP: 0,
     MIDDLE: 0,
     BOTTOM: 0,
   };
+  const laningTotals = new Map<string, { games: number; sumGd: number; sumCsd: number }>();
 
   for (const tl of timelines) {
     const teamParticipants = tl.participants.filter((pt) =>
@@ -258,6 +323,56 @@ export function analyzeTeamTimelines(
         gankKills += 1;
       }
     }
+
+    // 4. GD@15 & CSD@15 vs direct lane opponent
+    if (tl.min15Frame) {
+      const pidByPuuid = new Map<string, number>();
+      for (const pt of tl.participants) {
+        pidByPuuid.set(pt.puuid, pt.participantId);
+      }
+      const matchSummary = matchesById?.get(tl.matchId);
+
+      for (const tp of teamParticipants) {
+        const myFrame = tl.min15Frame[tp.participantId];
+        if (!myFrame) continue;
+
+        let oppPid: number | undefined;
+        if (matchSummary) {
+          const myPart = matchSummary.participants.find((p) => p.puuid === tp.puuid);
+          if (myPart && myPart.teamPosition !== 'UNSELECTED' && myPart.teamPosition !== 'FILL') {
+            const oppPart = matchSummary.participants.find(
+              (p) => p.teamId !== myPart.teamId && p.teamPosition === myPart.teamPosition
+            );
+            if (oppPart) {
+              oppPid = pidByPuuid.get(oppPart.puuid);
+            }
+          }
+        }
+        if (oppPid === undefined) {
+          oppPid = tp.participantId <= 5 ? tp.participantId + 5 : tp.participantId - 5;
+        }
+
+        const oppFrame = tl.min15Frame[oppPid];
+        if (!oppFrame) continue;
+
+        const prev = laningTotals.get(tp.puuid) || { games: 0, sumGd: 0, sumCsd: 0 };
+        prev.games += 1;
+        prev.sumGd += myFrame.totalGold - oppFrame.totalGold;
+        prev.sumCsd += myFrame.cs - oppFrame.cs;
+        laningTotals.set(tp.puuid, prev);
+      }
+    }
+
+    // 5. Early Objective Priority (Voidgrubs/Herald vs Dragons <= 16m)
+    if (tl.earlyObjectives && tl.earlyObjectives.length > 0) {
+      const teamSide: 100 | 200 = teamParticipants[0].participantId <= 5 ? 100 : 200;
+      for (const obj of tl.earlyObjectives) {
+        if (obj.killerTeamId !== teamSide) continue;
+        if (obj.monsterType === 'HORDE') voidgrubTotal += 1;
+        else if (obj.monsterType === 'RIFTHERALD') heraldTotal += 1;
+        else if (obj.monsterType === 'DRAGON') dragonTotal += 1;
+      }
+    }
   }
 
   const jungleStartTopPct =
@@ -325,6 +440,32 @@ export function analyzeTeamTimelines(
     });
   }
 
+  const laningStatsByPuuid: Record<string, PlayerLaningStats> = {};
+  for (const [puuid, agg] of laningTotals.entries()) {
+    if (agg.games <= 0) continue;
+    laningStatsByPuuid[puuid] = {
+      gamesAnalyzed: agg.games,
+      avgGd15: Math.round(agg.sumGd / agg.games),
+      avgCsd15: Math.round(agg.sumCsd / agg.games),
+    };
+  }
+
+  const grubsHeraldTotal = voidgrubTotal + heraldTotal;
+  let objectiveFocus: ObjectiveFocus = 'BALANCED';
+  if (
+    grubsHeraldTotal >= 2 &&
+    (grubsHeraldTotal >= dragonTotal + 1 || grubsHeraldTotal >= dragonTotal * 1.5)
+  ) {
+    objectiveFocus = 'GRUBS_HERALD';
+  } else if (dragonTotal >= 2 && dragonTotal > grubsHeraldTotal) {
+    objectiveFocus = 'DRAGON';
+  }
+
+  const avgVoidgrubs =
+    analyzedMatches > 0 ? Number((voidgrubTotal / analyzedMatches).toFixed(1)) : 0;
+  const avgEarlyDragons =
+    analyzedMatches > 0 ? Number((dragonTotal / analyzedMatches).toFixed(1)) : 0;
+
   return {
     earlyTendencies: {
       analyzedMatches,
@@ -333,7 +474,11 @@ export function analyzeTeamTimelines(
       invadeRatePct,
       preferredGankLane,
       preferredGankSharePct,
+      avgVoidgrubs,
+      avgEarlyDragons,
+      objectiveFocus,
     },
     badgesByPuuid,
+    laningStatsByPuuid,
   };
 }

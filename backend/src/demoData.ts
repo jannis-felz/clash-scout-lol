@@ -826,6 +826,18 @@ export function getDemoTeamScouting(
         ]
       : [];
 
+  const sampleGd15 = [480, 210, 620, -190, 140];
+  const sampleCsd15 = [9, 6, 12, -5, 2];
+  players.forEach((pl, idx) => {
+    if (!pl.laningStats) {
+      pl.laningStats = {
+        gamesAnalyzed: 5,
+        avgGd15: sampleGd15[idx % sampleGd15.length],
+        avgCsd15: sampleCsd15[idx % sampleCsd15.length],
+      };
+    }
+  });
+
   const earlyTendencies: TeamEarlyTendencies = {
     analyzedMatches: 5,
     jungleStartTopPct: 20,
@@ -833,6 +845,9 @@ export function getDemoTeamScouting(
     invadeRatePct: 40,
     preferredGankLane: 'TOP',
     preferredGankSharePct: 60,
+    avgVoidgrubs: 2.4,
+    avgEarlyDragons: 0.8,
+    objectiveFocus: 'GRUBS_HERALD',
   };
 
   const selfScoutTargets = found.isOwnTeam
