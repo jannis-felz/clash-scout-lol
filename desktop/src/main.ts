@@ -368,6 +368,11 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
+  ipcMain.handle('clashscout:quit-app', () => {
+    isQuitting = true;
+    app.quit();
+  });
+
   createTray();
   createMainWindow(serverHandle.port);
   setupAutoUpdater();

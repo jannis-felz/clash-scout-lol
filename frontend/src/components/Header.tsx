@@ -1,4 +1,4 @@
-import { Download, Gamepad2, Info, Search, Settings, Swords } from 'lucide-react';
+import { Download, Gamepad2, Info, Power, Search, Settings, Swords } from 'lucide-react';
 import React from 'react';
 import { useI18n } from '../i18n';
 import { LcuStatus } from '../types';
@@ -161,6 +161,24 @@ export const Header: React.FC<HeaderProps> = ({
             <Info className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t('about')}</span>
           </button>
+
+          {/* Quit Desktop App Completely */}
+          {isDesktop && (
+            <button
+              type="button"
+              onClick={() => {
+                const w = window as unknown as {
+                  clashScoutDesktop?: { quitApp?: () => Promise<void> };
+                };
+                void w.clashScoutDesktop?.quitApp?.();
+              }}
+              title={t('quitAppTooltip')}
+              aria-label={t('quitApp')}
+              className="flex items-center justify-center rounded-md border border-[#1E3554] bg-[#0F1B2E] p-1.5 text-[#A09B8C] transition hover:border-[#E84057]/60 hover:bg-[#E84057]/15 hover:text-[#E84057]"
+            >
+              <Power className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </header>

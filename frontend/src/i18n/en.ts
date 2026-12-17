@@ -226,6 +226,8 @@ export const en = {
   aboutCheckUpdatesBtn: 'Check for Updates',
   aboutCheckingUpdates: 'Checking...',
   aboutOpenReleases: 'GitHub Releases',
+  quitApp: 'Quit',
+  quitAppTooltip: 'Quit ClashScout completely (also installs pending updates)',
 };
 
 export type TranslationKeys = keyof typeof en;

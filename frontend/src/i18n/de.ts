@@ -228,4 +228,6 @@ export const de: Record<TranslationKeys, string> = {
   aboutCheckUpdatesBtn: 'Nach Updates suchen',
   aboutCheckingUpdates: 'Prüfe...',
   aboutOpenReleases: 'GitHub Releases',
+  quitApp: 'Beenden',
+  quitAppTooltip: 'ClashScout vollständig beenden (installiert auch geladene Updates)',
 };
