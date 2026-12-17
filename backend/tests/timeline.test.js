@@ -97,7 +97,7 @@ describe('Timeline analyzer', () => {
 
     const cached = parseTimelineDtoToCached('EUW1_999', dto);
 
-    assert.equal(cached.schemaVersion, 1);
+    assert.equal(cached.schemaVersion, 2);
     assert.equal(cached.matchId, 'EUW1_999');
     assert.equal(cached.frameInterval, 60000);
     assert.equal(cached.participants.length, 5);
@@ -132,7 +132,7 @@ describe('Timeline analyzer', () => {
 
     const timelines = [
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         matchId: 'M1',
         frameInterval: 60000,
         participants: [
@@ -161,7 +161,7 @@ describe('Timeline analyzer', () => {
         ],
       },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         matchId: 'M2',
         frameInterval: 60000,
         participants: [
@@ -216,7 +216,7 @@ describe('Timeline analyzer', () => {
 
     const timelines = [
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         matchId: 'M3',
         frameInterval: 60000,
         participants: [
@@ -240,7 +240,7 @@ describe('Timeline analyzer', () => {
         ],
       },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         matchId: 'M4',
         frameInterval: 60000,
         participants: [
