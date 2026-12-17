@@ -20,7 +20,7 @@ const SHORT_ROLE: Record<string, string> = {
   UTILITY: 'SUP',
 };
 
-export const BanPlanner: React.FC<BanPlannerProps> = ({
+export const BanPlanner: React.FC<BanPlannerProps> = React.memo(({
   bans,
   suggestions,
   allChampions,
@@ -126,6 +126,8 @@ export const BanPlanner: React.FC<BanPlannerProps> = ({
               <div className="flex min-w-0 items-center gap-2">
                 <span className="text-[10px] font-bold text-[#E84057]">P{slotIdx + 1}</span>
                 <img
+                    loading="lazy"
+                    decoding="async"
                   src={getChampionIconUrl(ddragonVersion, ban.championKey)}
                   alt={ban.championName}
                   className="h-7 w-7 rounded border border-[#C8AA6E]/40 object-cover"
@@ -175,6 +177,8 @@ export const BanPlanner: React.FC<BanPlannerProps> = ({
                   className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-[#F0E6D2] hover:bg-[#C8AA6E]/20"
                 >
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={getChampionIconUrl(ddragonVersion, c.key)}
                     alt={c.name}
                     className="h-5 w-5 rounded object-cover"
@@ -214,6 +218,8 @@ export const BanPlanner: React.FC<BanPlannerProps> = ({
                   title={`${s.targetPlayer}${s.targetRole ? ` (${SHORT_ROLE[s.targetRole] || s.targetRole})` : ''} — ${s.detail}`}
                 >
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={getChampionIconUrl(ddragonVersion, s.championKey)}
                     alt={s.championName}
                     className="h-4 w-4 rounded-full object-cover"
@@ -234,4 +240,4 @@ export const BanPlanner: React.FC<BanPlannerProps> = ({
       </div>
     </div>
   );
-};
+});

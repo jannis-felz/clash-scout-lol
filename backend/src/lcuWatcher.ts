@@ -16,6 +16,11 @@ import {
 } from './types';
 
 const execAsync = promisify(exec);
+const lcuAgent = new https.Agent({
+  rejectUnauthorized: false,
+  keepAlive: true,
+  maxSockets: 8,
+});
 
 interface LcuCredentials {
   port: number;
@@ -77,6 +82,8 @@ function readLockfile(filePath: string): LcuCredentials | null {
   }
 }
 
+let lastWmicCheckAt = 0;
+
 async function findLcuCredentials(): Promise<LcuCredentials | null> {
   const candidates = [
     'C:\\Riot Games\\League of Legends\\lockfile',
@@ -96,8 +103,17 @@ async function findLcuCredentials(): Promise<LcuCredentials | null> {
     if (creds) return creds;
   }
 
-  if (process.platform === 'win32') {
+  // Only check Windows process list at most once every 20s when lockfile is absent
+  if (process.platform === 'win32' && Date.now() - lastWmicCheckAt >= 20_000) {
+    lastWmicCheckAt = Date.now();
     try {
+      const { stdout: taskOut } = await execAsync(
+        'tasklist /FI "IMAGENAME eq LeagueClientUx.exe" /NH',
+        { timeout: 1500 }
+      );
+      if (!taskOut.includes('LeagueClientUx.exe')) {
+        return null;
+      }
       const { stdout } = await execAsync(
         'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"name=\'LeagueClientUx.exe\'\\" | Select-Object -ExpandProperty CommandLine"',
         { timeout: 3500 }
@@ -127,7 +143,7 @@ function lcuGet<T>(creds: LcuCredentials, apiPath: string): Promise<{ status: nu
         port: creds.port,
         path: apiPath,
         method: 'GET',
-        rejectUnauthorized: false,
+        agent: lcuAgent,
         timeout: 4000,
         headers: {
           Authorization: `Basic ${auth}`,
@@ -227,18 +243,32 @@ function formatRiotId(s: LcuSummoner): string {
   return s.gameName || s.displayName || '';
 }
 
+const summonerMemo = new Map<string, LcuSummoner>();
+
 async function resolveMemberSummoner(
   creds: LcuCredentials,
   puuid?: string,
   summonerId?: number
 ): Promise<LcuSummoner | null> {
+  const cacheKey = puuid ? `p:${puuid}` : summonerId ? `s:${summonerId}` : '';
+  if (cacheKey) {
+    const hit = summonerMemo.get(cacheKey);
+    if (hit) return hit;
+  }
+
   if (puuid) {
     const res = await lcuGet<LcuSummoner>(creds, `/lol-summoner/v2/summoners/puuid/${puuid}`);
-    if (res.data) return res.data;
+    if (res.data) {
+      summonerMemo.set(`p:${puuid}`, res.data);
+      return res.data;
+    }
   }
   if (summonerId && summonerId > 0) {
     const res = await lcuGet<LcuSummoner>(creds, `/lol-summoner/v1/summoners/${summonerId}`);
-    if (res.data) return res.data;
+    if (res.data) {
+      summonerMemo.set(`s:${summonerId}`, res.data);
+      return res.data;
+    }
   }
   return null;
 }
@@ -247,41 +277,49 @@ export function startLcuWatcher(onStatusChange?: (status: LcuStatus) => void): (
   let stopped = false;
   let lastSyncHash = '';
   let lastHeartbeatAt = 0;
+  let lastStateSig = '';
+
+  const emitHeartbeat = (status: Partial<LcuStatus>) => {
+    const sig = `${Boolean(status.connected)}|${status.currentSummoner || ''}|${status.region || ''}|${Boolean(
+      status.inClash
+    )}`;
+    const now = Date.now();
+    if (sig !== lastStateSig || now - lastHeartbeatAt >= 15_000) {
+      lastStateSig = sig;
+      lastHeartbeatAt = now;
+      const next = handleLcuHeartbeat(status);
+      onStatusChange?.(next);
+    }
+  };
 
   const tick = async () => {
     if (stopped) return;
 
     const creds = await findLcuCredentials();
     if (!creds) {
-      if (Date.now() - lastHeartbeatAt >= 12_000) {
-        const next = handleLcuHeartbeat({ connected: false, inClash: false });
-        onStatusChange?.(next);
-        lastHeartbeatAt = Date.now();
-      }
+      emitHeartbeat({ connected: false, inClash: false });
       return;
     }
 
-    const sumRes = await lcuGet<LcuSummoner>(creds, '/lol-summoner/v1/current-summoner');
+    const [sumRes, regRes, clashPlayerRes] = await Promise.all([
+      lcuGet<LcuSummoner>(creds, '/lol-summoner/v1/current-summoner'),
+      lcuGet<{ region?: string }>(creds, '/riotclient/region-locale'),
+      lcuGet<LcuClashPlayer>(creds, '/lol-clash/v1/player'),
+    ]);
+
     if (!sumRes.data) return;
 
-    const regRes = await lcuGet<{ region?: string }>(creds, '/riotclient/region-locale');
     const region = normalizeRegion(regRes.data?.region);
     const fullName = formatRiotId(sumRes.data);
-
-    const clashPlayerRes = await lcuGet<LcuClashPlayer>(creds, '/lol-clash/v1/player');
     const bracketId = clashPlayerRes.data?.bracketId || 0;
     const inClash = bracketId > 0;
 
-    if (Date.now() - lastHeartbeatAt >= 12_000) {
-      const next = handleLcuHeartbeat({
-        connected: true,
-        currentSummoner: fullName,
-        region,
-        inClash,
-      });
-      onStatusChange?.(next);
-      lastHeartbeatAt = Date.now();
-    }
+    emitHeartbeat({
+      connected: true,
+      currentSummoner: fullName,
+      region,
+      inClash,
+    });
 
     if (!inClash) return;
 
@@ -310,37 +348,39 @@ export function startLcuWatcher(onStatusChange?: (status: LcuStatus) => void): (
       }
     }
 
-    const teams: BracketTeam[] = [];
-    for (const rId of rosterIds) {
-      const rosterRes = await lcuGet<LcuRoster>(creds, `/lol-clash/v1/roster/${rId}`);
-      const roster = rosterRes.data;
-      if (!roster) continue;
+    const teamsRaw = await Promise.all(
+      Array.from(rosterIds).map(async (rId) => {
+        const rosterRes = await lcuGet<LcuRoster>(creds, `/lol-clash/v1/roster/${rId}`);
+        const roster = rosterRes.data;
+        if (!roster) return null;
 
-      const members: TeamMemberInput[] = [];
-      for (const mem of roster.members || []) {
-        const s = await resolveMemberSummoner(creds, mem.puuid, mem.summonerId);
-        const gameName = s?.gameName || s?.displayName || '';
-        const tagLine = s?.tagLine || '';
-        members.push({
-          gameName,
-          tagLine,
-          position: normalizePosition(mem.position),
-          role: mem.role || 'MEMBER',
-          summonerId: mem.summonerId ? String(mem.summonerId) : undefined,
-        });
-      }
+        const members: TeamMemberInput[] = await Promise.all(
+          (roster.members || []).map(async (mem) => {
+            const s = await resolveMemberSummoner(creds, mem.puuid, mem.summonerId);
+            return {
+              gameName: s?.gameName || s?.displayName || '',
+              tagLine: s?.tagLine || '',
+              position: normalizePosition(mem.position),
+              role: mem.role || 'MEMBER',
+              summonerId: mem.summonerId ? String(mem.summonerId) : undefined,
+            };
+          })
+        );
 
-      teams.push({
-        teamId: String(roster.id),
-        name: roster.name,
-        shortName: roster.shortName,
-        iconId: roster.iconId,
-        tier: roster.tier,
-        isOwnTeam: rId === myRosterId,
-        isNextOpponent: rId === nextOpponentId,
-        members,
-      });
-    }
+        return {
+          teamId: String(roster.id),
+          name: roster.name,
+          shortName: roster.shortName,
+          iconId: roster.iconId,
+          tier: roster.tier,
+          isOwnTeam: rId === myRosterId,
+          isNextOpponent: rId === nextOpponentId,
+          members,
+        } satisfies BracketTeam;
+      })
+    );
+
+    const teams = teamsRaw.filter((t): t is BracketTeam => Boolean(t));
 
     const matches: BracketMatch[] = (bracket.matches || []).map((m) => ({
       matchId: String(m.id),

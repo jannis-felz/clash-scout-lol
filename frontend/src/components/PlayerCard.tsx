@@ -72,7 +72,7 @@ function getTierColor(tier?: string): string {
   }
 }
 
-export const PlayerCard: React.FC<PlayerCardProps> = ({
+export const PlayerCard: React.FC<PlayerCardProps> = React.memo(({
   player,
   region,
   ddragonVersion,
@@ -233,6 +233,8 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
                   title={`${m.championName} — ${m.championPoints.toLocaleString()} pts`}
                 >
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={getChampionIconUrl(ddragonVersion, m.championKey)}
                     alt={m.championName}
                     className="h-4 w-4 rounded-sm object-cover"
@@ -290,6 +292,8 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
                           {p.win ? t('winShort') : t('lossShort')}
                         </span>
                         <img
+                    loading="lazy"
+                    decoding="async"
                           src={getChampionIconUrl(ddragonVersion, p.championKey)}
                           alt={p.championName}
                           className="h-5 w-5 shrink-0 rounded object-cover"
@@ -349,6 +353,8 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
                       <img
+                    loading="lazy"
+                    decoding="async"
                         src={getChampionIconUrl(ddragonVersion, c.championKey)}
                         alt={c.championName}
                         className="h-5 w-5 rounded object-cover"
@@ -402,4 +408,4 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
       </div>
     </div>
   );
-};
+});

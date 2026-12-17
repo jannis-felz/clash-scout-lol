@@ -17,6 +17,7 @@ let tray: Tray | null = null;
 let serverHandle: BackendServerHandle | null = null;
 let isQuitting = false;
 let latestLcu: LcuStatusLike = { connected: false, inClash: false };
+let lastTrayStatus = '';
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -45,6 +46,9 @@ function updateTrayMenu(): void {
       ? `LCU: In Clash (${latestLcu.currentSummoner || 'Connected'})`
       : `LCU: Connected (${latestLcu.currentSummoner || 'Online'})`
     : 'LCU: Waiting for League Client';
+
+  if (statusText === lastTrayStatus) return;
+  lastTrayStatus = statusText;
 
   const contextMenu = Menu.buildFromTemplate([
     { label: 'ClashScout', enabled: false },
@@ -82,10 +86,17 @@ function createMainWindow(port: number): void {
     height: 920,
     minWidth: 1024,
     minHeight: 700,
+    show: false,
     title: 'ClashScout',
     icon: iconPath,
     backgroundColor: '#091428',
     autoHideMenuBar: true,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#091428',
+      symbolColor: '#C8AA6E',
+      height: 52,
+    },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -112,6 +123,10 @@ function createMainWindow(port: number): void {
     }
   });
 
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+  });
+
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
@@ -123,6 +138,7 @@ function createMainWindow(port: number): void {
 }
 
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
   // Load embedded backend compiled into desktop/app-backend/index.js
   const backendEntry = path.join(__dirname, '..', 'app-backend', 'index.js');
   // eslint-disable-next-line @typescript-eslint/no-var-requires

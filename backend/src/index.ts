@@ -3,7 +3,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import fs from 'fs';
 import path from 'path';
-import { initDb } from './db';
+import { flushDbSync, initDb } from './db';
 import { ensureDDragonLoaded } from './ddragon';
 import { startLcuWatcher } from './lcuWatcher';
 import { registerRoutes } from './routes';
@@ -69,6 +69,7 @@ export async function startClashScoutServer(
     port: actualPort,
     close: async () => {
       stopWatcher?.();
+      flushDbSync();
       await app.close();
     },
   };

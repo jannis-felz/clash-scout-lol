@@ -17,9 +17,15 @@ interface StoreSchema {
   draftNotes: Record<string, { payload: TeamDraftState; updatedAt: number }>;
 }
 
+const MAX_PLAYER_CACHE = 150;
+const MAX_MATCH_CACHE = 400;
+
 let activeDataDir = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 let loadedPath = '';
 let store: StoreSchema = createEmptyStore();
+let persistTimer: NodeJS.Timeout | null = null;
+let writeInFlight = false;
+let dirtyAfterWrite = false;
 
 function createEmptyStore(): StoreSchema {
   return {
@@ -70,12 +76,66 @@ function ensureInit(): void {
   }
 }
 
-function persistStore(): void {
+function pruneMap<T extends { updatedAt: number }>(
+  map: Record<string, T>,
+  maxEntries: number
+): void {
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return;
+  keys.sort((a, b) => map[a].updatedAt - map[b].updatedAt);
+  const toDelete = keys.length - maxEntries;
+  for (let i = 0; i < toDelete; i++) {
+    delete map[keys[i]];
+  }
+}
+
+async function flushAsync(): Promise<void> {
+  if (!loadedPath) return;
+  if (writeInFlight) {
+    dirtyAfterWrite = true;
+    return;
+  }
+  writeInFlight = true;
+  try {
+    const targetPath = getStorePath();
+    const tmpPath = `${targetPath}.tmp`;
+    const serialized = JSON.stringify(store);
+    await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
+    await fs.promises.rename(tmpPath, targetPath);
+  } catch {
+    // Ignore transient write errors
+  } finally {
+    writeInFlight = false;
+    if (dirtyAfterWrite) {
+      dirtyAfterWrite = false;
+      void flushAsync();
+    }
+  }
+}
+
+function schedulePersist(): void {
   ensureInit();
-  const targetPath = getStorePath();
-  const tmpPath = `${targetPath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(store), 'utf-8');
-  fs.renameSync(tmpPath, targetPath);
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    void flushAsync();
+  }, 400);
+}
+
+export function flushDbSync(): void {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (!loadedPath) return;
+  try {
+    const targetPath = getStorePath();
+    const tmpPath = `${targetPath}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(store), 'utf-8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch {
+    // Ignore flush error on shutdown
+  }
 }
 
 function getSettingValue(key: string): string | undefined {
@@ -86,7 +146,7 @@ function getSettingValue(key: string): string | undefined {
 function setSettingValue(key: string, value: string): void {
   ensureInit();
   store.settings[key] = value;
-  persistStore();
+  schedulePersist();
 }
 
 export function getEffectiveApiKey(): { key: string; source: 'ui' | 'env' | 'none' } {
@@ -148,7 +208,7 @@ export function updateSettings(input: {
 export function saveBracketState(id: 'live' | 'manual' | 'test_live', state: BracketState): void {
   ensureInit();
   store.brackets[id] = { payload: state, updatedAt: Date.now() };
-  persistStore();
+  schedulePersist();
 }
 
 export function loadBracketState(id: 'live' | 'manual' | 'test_live'): BracketState | null {
@@ -189,14 +249,15 @@ export function setCachedPlayer(
   ensureInit();
   const key = makePlayerCacheKey(region, gameName, tagLine);
   store.playerCache[key] = { payload: data, updatedAt: Date.now() };
-  persistStore();
+  pruneMap(store.playerCache, MAX_PLAYER_CACHE);
+  schedulePersist();
 }
 
 export function clearPlayerAndMatchCache(): void {
   ensureInit();
   store.playerCache = {};
   store.matchCache = {};
-  persistStore();
+  schedulePersist();
 }
 
 export function getCachedMatch(matchId: string): CachedMatchSummary | null {
@@ -213,7 +274,8 @@ export function getCachedMatch(matchId: string): CachedMatchSummary | null {
 export function setCachedMatch(summary: CachedMatchSummary): void {
   ensureInit();
   store.matchCache[summary.matchId] = { payload: summary, updatedAt: Date.now() };
-  persistStore();
+  pruneMap(store.matchCache, MAX_MATCH_CACHE);
+  schedulePersist();
 }
 
 export function getTeamDraft(teamId: string): TeamDraftState {
@@ -244,6 +306,6 @@ export function saveTeamDraft(
     updatedAt: Date.now(),
   };
   store.draftNotes[teamId] = { payload: full, updatedAt: full.updatedAt };
-  persistStore();
+  schedulePersist();
   return full;
 }

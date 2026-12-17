@@ -12,7 +12,11 @@ Standalone Windows desktop application (`ClashScout.exe`) with an embedded backg
 
 ---
 
-## Build Standalone `ClashScout.exe` (Windows)
+## Download (Windows)
+
+- **1-Click Download (Latest Automated Build):** [ClashScout-win-x64.zip](https://github.com/jannis-felz/clash-scout-lol/releases/latest/download/ClashScout-win-x64.zip) — extract and double-click `ClashScout.exe`.
+
+## Build Standalone `ClashScout.exe` Locally (Windows)
 
 1. Double-click **`build-desktop.bat`** (or run `./build-desktop.sh` in WSL).
    - Uses local Node.js if installed, or automatically uses the `electronuserland/builder:wine` build image once to package the `.exe`.

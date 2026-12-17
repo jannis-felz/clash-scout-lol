@@ -1,0 +1,83 @@
+name: Build & Release ClashScout (Windows)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache Electron & electron-builder
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-win-${{ hashFiles('desktop/package.json') }}
+          restore-keys: |
+            electron-win-
+
+      - name: Install desktop dependencies & build ClashScout.exe
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm install
+          npm run dist:win
+
+      - name: Package ClashScout-win-x64.zip
+        run: |
+          if (-not (Test-Path "release/ClashScout.exe")) {
+            throw "Expected release/ClashScout.exe was not generated."
+          }
+          Compress-Archive -Path "release/ClashScout.exe" -DestinationPath "release/ClashScout-win-x64.zip" -Force
+          Get-Item "release/ClashScout-win-x64.zip" | Select-Object Name, Length
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClashScout-win-x64
+          path: release/ClashScout-win-x64.zip
+          retention-days: 14
+
+      - name: Publish to GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "$env:GITHUB_SHA"
+          git push -f origin refs/tags/latest
+
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $notes = "Automated Windows build from commit $shortSha. Extract ClashScout-win-x64.zip and run ClashScout.exe."
+          gh release view latest *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit latest --title "ClashScout Latest ($shortSha)" --notes "$notes"
+            gh release upload latest "release/ClashScout-win-x64.zip" --clobber
+          } else {
+            gh release create latest "release/ClashScout-win-x64.zip" --title "ClashScout Latest ($shortSha)" --notes "$notes"
+          }

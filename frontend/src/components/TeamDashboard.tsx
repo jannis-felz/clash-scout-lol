@@ -1,5 +1,5 @@
 import { Check, Copy, ExternalLink, Loader2, RefreshCw, Shield, Swords } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildOpGgMultiUrl,
   buildUGgMultiUrl,
@@ -18,8 +18,11 @@ import {
   TeamScoutingResult,
 } from '../types';
 import { BanPlanner } from './BanPlanner';
-import { ClashMatchDetails } from './ClashMatchDetails';
 import { PlayerCard } from './PlayerCard';
+
+const ClashMatchDetails = lazy(() =>
+  import('./ClashMatchDetails').then((m) => ({ default: m.ClashMatchDetails }))
+);
 
 interface TeamDashboardProps {
   team: BracketTeam;
@@ -83,7 +86,7 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
     };
   }, [team.teamId]);
 
-  const scheduleSave = (next: TeamDraftState) => {
+  const scheduleSave = useCallback((next: TeamDraftState) => {
     setDraft(next);
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
@@ -93,43 +96,82 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
         playerNotes: next.playerNotes,
       }).catch(() => {});
     }, 350);
-  };
+  }, [team.teamId]);
 
-  const handleChangeBans = (bans: BanPlanEntry[]) => {
-    scheduleSave({ ...draft, bans });
-  };
+  const handleChangeBans = useCallback((bans: BanPlanEntry[]) => {
+    setDraft((prev) => {
+      const next = { ...prev, bans };
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        void saveTeamDraftApi(team.teamId, {
+          bans: next.bans,
+          teamNote: next.teamNote,
+          playerNotes: next.playerNotes,
+        }).catch(() => {});
+      }, 350);
+      return next;
+    });
+  }, [team.teamId]);
 
-  const handleAddBan = (championName: string, championKey: string, targetPlayer: string) => {
-    if (draft.bans.some((b) => b.championName.toLowerCase() === championName.toLowerCase())) {
-      return;
-    }
-    if (draft.bans.length >= 5) return;
-    const nextBans: BanPlanEntry[] = [
-      ...draft.bans,
-      {
-        priority: draft.bans.length + 1,
-        championName,
-        championKey,
-        targetPlayer,
-      },
-    ];
-    scheduleSave({ ...draft, bans: nextBans });
-  };
+  const handleAddBan = useCallback((championName: string, championKey: string, targetPlayer: string) => {
+    setDraft((prev) => {
+      if (prev.bans.some((b) => b.championName.toLowerCase() === championName.toLowerCase())) {
+        return prev;
+      }
+      if (prev.bans.length >= 5) return prev;
+      const next: TeamDraftState = {
+        ...prev,
+        bans: [
+          ...prev.bans,
+          {
+            priority: prev.bans.length + 1,
+            championName,
+            championKey,
+            targetPlayer,
+          },
+        ],
+      };
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        void saveTeamDraftApi(team.teamId, {
+          bans: next.bans,
+          teamNote: next.teamNote,
+          playerNotes: next.playerNotes,
+        }).catch(() => {});
+      }, 350);
+      return next;
+    });
+  }, [team.teamId]);
 
-  const handleToggleMatch = (match: ClashMatchDetail, playerLabel: string) => {
-    if (
-      expandedMatch &&
-      expandedMatch.match.matchId === match.matchId &&
-      expandedMatch.playerLabel === playerLabel
-    ) {
-      setExpandedMatch(null);
-      return;
-    }
-    setExpandedMatch({ match, playerLabel });
-    window.setTimeout(() => {
-      detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 60);
-  };
+  const handlePlayerNoteChange = useCallback((playerId: string, val: string) => {
+    setDraft((prev) => {
+      const next: TeamDraftState = {
+        ...prev,
+        playerNotes: { ...prev.playerNotes, [playerId]: val },
+      };
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        void saveTeamDraftApi(team.teamId, {
+          bans: next.bans,
+          teamNote: next.teamNote,
+          playerNotes: next.playerNotes,
+        }).catch(() => {});
+      }, 350);
+      return next;
+    });
+  }, [team.teamId]);
+
+  const handleToggleMatch = useCallback((match: ClashMatchDetail, playerLabel: string) => {
+    setExpandedMatch((prev) => {
+      if (prev && prev.match.matchId === match.matchId && prev.playerLabel === playerLabel) {
+        return null;
+      }
+      window.setTimeout(() => {
+        detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
+      return { match, playerLabel };
+    });
+  }, []);
 
   const handleCopyDiscord = () => {
     const text = formatDiscordExport(team, scouting, draft, region, lang);
@@ -333,12 +375,7 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
                 expandedMatch?.playerLabel === id ? expandedMatch.match.matchId : null
               }
               onToggleMatch={handleToggleMatch}
-              onChangeNote={(val) =>
-                scheduleSave({
-                  ...draft,
-                  playerNotes: { ...draft.playerNotes, [id]: val },
-                })
-              }
+              onChangeNote={(val) => handlePlayerNoteChange(id, val)}
               onAddBan={handleAddBan}
             />
           );
@@ -348,13 +385,15 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
       {/* Full-Width Expanded u.gg-style Clash Match Details */}
       {expandedMatch && (
         <div ref={detailsRef}>
-          <ClashMatchDetails
-            match={expandedMatch.match}
-            playerLabel={expandedMatch.playerLabel}
-            region={region}
-            ddragonVersion={ddragonVersion}
-            onClose={() => setExpandedMatch(null)}
-          />
+          <Suspense fallback={null}>
+            <ClashMatchDetails
+              match={expandedMatch.match}
+              playerLabel={expandedMatch.playerLabel}
+              region={region}
+              ddragonVersion={ddragonVersion}
+              onClose={() => setExpandedMatch(null)}
+            />
+          </Suspense>
         </div>
       )}
     </section>

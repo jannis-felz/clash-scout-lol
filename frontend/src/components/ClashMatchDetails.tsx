@@ -39,7 +39,7 @@ function formatRelativeDate(ts: number): string {
   return new Date(ts).toLocaleDateString();
 }
 
-export const ClashMatchDetails: React.FC<ClashMatchDetailsProps> = ({
+export const ClashMatchDetails: React.FC<ClashMatchDetailsProps> = React.memo(({
   match,
   playerLabel,
   region,
@@ -126,6 +126,8 @@ export const ClashMatchDetails: React.FC<ClashMatchDetailsProps> = ({
                       <div className="flex items-center gap-2">
                         <div className="relative shrink-0">
                           <img
+                    loading="lazy"
+                    decoding="async"
                             src={getChampionIconUrl(ddragonVersion, p.championKey)}
                             alt={p.championName}
                             className="h-9 w-9 rounded-md border border-[#C8AA6E]/40 object-cover"
@@ -138,11 +140,15 @@ export const ClashMatchDetails: React.FC<ClashMatchDetailsProps> = ({
                         {/* Spells */}
                         <div className="flex flex-col gap-0.5 shrink-0">
                           <img
+                    loading="lazy"
+                    decoding="async"
                             src={getSpellIconUrl(ddragonVersion, p.summoner1Image)}
                             alt="S1"
                             className="h-4 w-4 rounded-sm border border-[#1E3554]"
                           />
                           <img
+                    loading="lazy"
+                    decoding="async"
                             src={getSpellIconUrl(ddragonVersion, p.summoner2Image)}
                             alt="S2"
                             className="h-4 w-4 rounded-sm border border-[#1E3554]"
@@ -152,12 +158,16 @@ export const ClashMatchDetails: React.FC<ClashMatchDetailsProps> = ({
                         {/* Runes */}
                         <div className="flex flex-col gap-0.5 shrink-0">
                           <img
+                    loading="lazy"
+                    decoding="async"
                             src={getRuneIconUrl(p.keystoneIcon)}
                             alt={p.keystoneName}
                             title={p.keystoneName}
                             className="h-4 w-4 rounded-full bg-[#091428]"
                           />
                           <img
+                    loading="lazy"
+                    decoding="async"
                             src={getRuneIconUrl(p.secondaryStyleIcon)}
                             alt={p.secondaryStyleName}
                             title={p.secondaryStyleName}
@@ -253,6 +263,8 @@ export const ClashMatchDetails: React.FC<ClashMatchDetailsProps> = ({
                         {p.items.slice(0, 7).map((itemId, idx) =>
                           itemId > 0 ? (
                             <img
+                    loading="lazy"
+                    decoding="async"
                               key={idx}
                               src={getItemIconUrl(ddragonVersion, itemId)}
                               alt={`Item ${itemId}`}
@@ -322,4 +334,4 @@ export const ClashMatchDetails: React.FC<ClashMatchDetailsProps> = ({
       </div>
     </div>
   );
-};
+});

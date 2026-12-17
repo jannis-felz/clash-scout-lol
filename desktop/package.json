@@ -23,6 +23,12 @@
   "build": {
     "appId": "com.clashscout.desktop",
     "productName": "ClashScout",
+    "compression": "maximum",
+    "asar": true,
+    "electronLanguages": [
+      "en-US",
+      "de"
+    ],
     "directories": {
       "output": "../release"
     },
@@ -31,7 +37,10 @@
       "app-backend/**/*",
       "app-public/**/*",
       "assets/**/*",
-      "package.json"
+      "package.json",
+      "!**/*.map",
+      "!**/*.d.ts",
+      "!**/*.md"
     ],
     "win": {
       "target": [

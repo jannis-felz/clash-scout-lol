@@ -1,5 +1,5 @@
 import { AlertCircle, Gamepad2, RefreshCw, Search, Swords } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   fetchBracket,
   fetchDDragonChampions,
@@ -9,10 +9,15 @@ import {
 } from './api';
 import { BracketView } from './components/BracketView';
 import { AppMode, Header } from './components/Header';
-import { ManualLookupPanel } from './components/ManualLookupPanel';
-import { SettingsModal } from './components/SettingsModal';
 import { TeamDashboard } from './components/TeamDashboard';
 import { useI18n } from './i18n';
+
+const ManualLookupPanel = lazy(() =>
+  import('./components/ManualLookupPanel').then((m) => ({ default: m.ManualLookupPanel }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
 import {
   AppSettings,
   BracketState,
@@ -39,7 +44,10 @@ export function App() {
     apiKeySource: 'none',
   });
   const [ddragonVersion, setDdragonVersion] = useState('15.1.1');
-  const [isDesktop, setIsDesktop] = useState(false);
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    const w = window as unknown as { clashScoutDesktop?: { isDesktop?: boolean } };
+    return Boolean(w.clashScoutDesktop?.isDesktop);
+  });
   const [allChampions, setAllChampions] = useState<ChampionMeta[]>([]);
   const [showSettings, setShowSettings] = useState(false);
 
@@ -201,11 +209,13 @@ export function App() {
         )}
 
         {mode === 'manual' ? (
-          <ManualLookupPanel
-            defaultRegion={settings.defaultRegion}
-            ddragonVersion={ddragonVersion}
-            allChampions={allChampions}
-          />
+          <Suspense fallback={null}>
+            <ManualLookupPanel
+              defaultRegion={settings.defaultRegion}
+              ddragonVersion={ddragonVersion}
+              allChampions={allChampions}
+            />
+          </Suspense>
         ) : bracket ? (
           <>
             {mode === 'demo' && (
@@ -284,12 +294,14 @@ export function App() {
       </main>
 
       {showSettings && (
-        <SettingsModal
-          settings={settings}
-          isDesktop={isDesktop}
-          onClose={() => setShowSettings(false)}
-          onSaved={(next) => setSettings(next)}
-        />
+        <Suspense fallback={null}>
+          <SettingsModal
+            settings={settings}
+            isDesktop={isDesktop}
+            onClose={() => setShowSettings(false)}
+            onSaved={(next) => setSettings(next)}
+          />
+        </Suspense>
       )}
     </div>
   );

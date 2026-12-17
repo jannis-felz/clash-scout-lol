@@ -601,6 +601,26 @@ function buildBanSuggestions(players: PlayerScoutingData[]): BanSuggestion[] {
     .slice(0, 6);
 }
 
+const inFlightTeamScouts = new Map<string, Promise<TeamScoutingResult>>();
+
+async function runWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIdx = 0;
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIdx < items.length) {
+        const idx = nextIdx++;
+        await worker(items[idx]);
+      }
+    })
+  );
+}
+
 export async function scoutTeam(
   team: BracketTeam,
   regionOverride?: PlatformRegion,
@@ -614,9 +634,30 @@ export async function scoutTeam(
     if (offline) return offline;
   }
 
-  await ensureDDragonLoaded();
   const settings = getSettings();
   const region = regionOverride || settings.defaultRegion;
+  const flightKey = `${region}:${team.teamId}:${forceRefresh ? '1' : '0'}`;
+  const existingFlight = inFlightTeamScouts.get(flightKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const promise = scoutTeamInternal(team, region, settings.cacheTtlMinutes, forceRefresh).finally(
+    () => {
+      inFlightTeamScouts.delete(flightKey);
+    }
+  );
+  inFlightTeamScouts.set(flightKey, promise);
+  return promise;
+}
+
+async function scoutTeamInternal(
+  team: BracketTeam,
+  region: PlatformRegion,
+  cacheTtlMinutes: number,
+  forceRefresh: boolean
+): Promise<TeamScoutingResult> {
+  await ensureDDragonLoaded();
 
   const sortedMembers = [...team.members].sort(
     (a, b) =>
@@ -630,7 +671,7 @@ export async function scoutTeam(
   for (let i = 0; i < sortedMembers.length; i++) {
     const m = sortedMembers[i];
     if (!forceRefresh && m.gameName && m.tagLine) {
-      const cached = getCachedPlayer(region, m.gameName, m.tagLine, settings.cacheTtlMinutes);
+      const cached = getCachedPlayer(region, m.gameName, m.tagLine, cacheTtlMinutes);
       if (cached && !cached.error) {
         cached.position = normalizePosition(m.position);
         cached.role = m.role;
@@ -659,10 +700,10 @@ export async function scoutTeam(
   const clashMatchIdsToFetch = new Set<string>();
   const otherMatchIdsToFetch = new Set<string>();
 
-  for (const { index, member } of uncachedMembers) {
+  await runWithConcurrency(uncachedMembers, 5, async ({ index, member }) => {
     if (!member.gameName || !member.tagLine) {
       cachedResults.set(index, {
-        schemaVersion: 2,
+        schemaVersion: 3,
         gameName: member.gameName || 'Unknown',
         tagLine: member.tagLine || '???',
         position: normalizePosition(member.position),
@@ -675,7 +716,7 @@ export async function scoutTeam(
         error: 'Missing Riot ID tag',
         fetchedAt: Date.now(),
       });
-      continue;
+      return;
     }
 
     try {
@@ -721,7 +762,7 @@ export async function scoutTeam(
       });
     } catch (err) {
       cachedResults.set(index, {
-        schemaVersion: 2,
+        schemaVersion: 3,
         gameName: member.gameName,
         tagLine: member.tagLine,
         position: normalizePosition(member.position),
@@ -735,7 +776,7 @@ export async function scoutTeam(
         fetchedAt: Date.now(),
       });
     }
-  }
+  });
 
   // Fetch Clash matches first so exact last 5 Clash games are always populated
   const orderedFetchIds = [
@@ -744,12 +785,17 @@ export async function scoutTeam(
   ];
 
   const matchMap = new Map<string, CachedMatchSummary>();
+  const missingMatchIds: string[] = [];
   for (const matchId of orderedFetchIds) {
     const cached = getCachedMatch(matchId);
     if (cached) {
       matchMap.set(matchId, cached);
-      continue;
+    } else {
+      missingMatchIds.push(matchId);
     }
+  }
+
+  await runWithConcurrency(missingMatchIds, 6, async (matchId) => {
     try {
       const dto = await getMatchById(region, matchId);
       const summary = parseMatchDtoToCached(dto);
@@ -758,7 +804,7 @@ export async function scoutTeam(
     } catch {
       // Skip individual match failure
     }
-  }
+  });
 
   for (const p of pendingPlayers) {
     const playerMatches = p.matchIds
@@ -902,8 +948,10 @@ export async function buildTestBracket(
 
     // Tier 1: Extract real players from user's own recent Clash / Ranked matches
     if (userPuuid) {
-      const clashIds = await getMatchIdsByPuuid(region, userPuuid, 3, 700).catch(() => []);
-      const rankedIds = await getMatchIdsByPuuid(region, userPuuid, 3, 420).catch(() => []);
+      const [clashIds, rankedIds] = await Promise.all([
+        getMatchIdsByPuuid(region, userPuuid, 3, 700).catch(() => []),
+        getMatchIdsByPuuid(region, userPuuid, 3, 420).catch(() => []),
+      ]);
       const candidateIds = Array.from(new Set([...clashIds, ...rankedIds])).slice(0, 3);
 
       for (const mId of candidateIds) {
@@ -1086,23 +1134,25 @@ export async function resolveManualTeam(
       const clashEntries = await getClashPlayersByPuuid(region, acc.puuid).catch(() => []);
       if (clashEntries.length > 0 && clashEntries[0].teamId) {
         const clashTeam = await getClashTeamById(region, clashEntries[0].teamId);
-        const members: TeamMemberInput[] = [];
-        for (const cp of clashTeam.players) {
-          let puuid = cp.puuid;
-          if (!puuid && cp.summonerId) {
-            const sum = await getSummonerById(region, cp.summonerId).catch(() => null);
-            puuid = sum?.puuid;
-          }
-          if (!puuid) continue;
-          const memberAcc = await getAccountByPuuid(region, puuid).catch(() => null);
-          if (!memberAcc) continue;
-          members.push({
-            gameName: memberAcc.gameName,
-            tagLine: memberAcc.tagLine,
-            position: normalizePosition(cp.position),
-            role: cp.role || 'MEMBER',
-          });
-        }
+        const resolved = await Promise.all(
+          clashTeam.players.map(async (cp): Promise<TeamMemberInput | null> => {
+            let puuid = cp.puuid;
+            if (!puuid && cp.summonerId) {
+              const sum = await getSummonerById(region, cp.summonerId).catch(() => null);
+              puuid = sum?.puuid;
+            }
+            if (!puuid) return null;
+            const memberAcc = await getAccountByPuuid(region, puuid).catch(() => null);
+            if (!memberAcc) return null;
+            return {
+              gameName: memberAcc.gameName,
+              tagLine: memberAcc.tagLine,
+              position: normalizePosition(cp.position),
+              role: cp.role || 'MEMBER',
+            };
+          })
+        );
+        const members = resolved.filter((m): m is TeamMemberInput => Boolean(m));
         if (members.length > 0) {
           return {
             teamId: `manual-${clashTeam.id}`,

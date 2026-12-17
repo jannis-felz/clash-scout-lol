@@ -23,8 +23,16 @@ export const Header: React.FC<HeaderProps> = ({
   const { lang, setLang, t } = useI18n();
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[#C8AA6E]/30 bg-[#091428]/95 backdrop-blur">
-      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+    <header
+      className={`sticky top-0 z-30 border-b border-[#C8AA6E]/30 ${
+        isDesktop ? 'bg-[#091428] app-drag-region' : 'bg-[#091428]/95 backdrop-blur'
+      }`}
+    >
+      <div
+        className={`mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 ${
+          isDesktop ? 'pr-[148px]' : ''
+        }`}
+      >
         {/* Brand */}
         <div className="flex items-center gap-3">
           <img
@@ -46,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Mode Switcher */}
-        <nav className="flex items-center rounded-lg border border-[#1E3554] bg-[#0A1428] p-1">
+        <nav className="app-no-drag flex items-center rounded-lg border border-[#1E3554] bg-[#0A1428] p-1">
           <button
             type="button"
             onClick={() => onModeChange('live')}
@@ -86,7 +94,7 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-2">
+        <div className="app-no-drag flex items-center gap-2">
           {/* LCU Status Pill */}
           <div
             className={`flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-medium ${

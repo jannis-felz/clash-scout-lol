@@ -9,7 +9,7 @@ interface BracketViewProps {
   onSelectTeam: (team: BracketTeam) => void;
 }
 
-export const BracketView: React.FC<BracketViewProps> = ({
+export const BracketView: React.FC<BracketViewProps> = React.memo(({
   bracket,
   selectedTeamId,
   onSelectTeam,
@@ -158,4 +158,4 @@ export const BracketView: React.FC<BracketViewProps> = ({
       )}
     </section>
   );
-};
+});
