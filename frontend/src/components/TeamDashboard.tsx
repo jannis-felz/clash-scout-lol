@@ -1,0 +1,362 @@
+import { Check, Copy, ExternalLink, Loader2, RefreshCw, Shield, Swords } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  buildOpGgMultiUrl,
+  buildUGgMultiUrl,
+  fetchTeamDraft,
+  formatDiscordExport,
+  saveTeamDraftApi,
+} from '../api';
+import { useI18n } from '../i18n';
+import {
+  BanPlanEntry,
+  BracketTeam,
+  ChampionMeta,
+  ClashMatchDetail,
+  PlatformRegion,
+  TeamDraftState,
+  TeamScoutingResult,
+} from '../types';
+import { BanPlanner } from './BanPlanner';
+import { ClashMatchDetails } from './ClashMatchDetails';
+import { PlayerCard } from './PlayerCard';
+
+interface TeamDashboardProps {
+  team: BracketTeam;
+  scouting: TeamScoutingResult | null;
+  loading: boolean;
+  error: string | null;
+  region: PlatformRegion;
+  ddragonVersion: string;
+  allChampions: ChampionMeta[];
+  onRefresh: () => void;
+}
+
+export const TeamDashboard: React.FC<TeamDashboardProps> = ({
+  team,
+  scouting,
+  loading,
+  error,
+  region,
+  ddragonVersion,
+  allChampions,
+  onRefresh,
+}) => {
+  const { lang, t } = useI18n();
+  const [queueFilter, setQueueFilter] = useState<'clash' | 'ranked' | 'all'>('clash');
+  const [expandedMatch, setExpandedMatch] = useState<{
+    match: ClashMatchDetail;
+    playerLabel: string;
+  } | null>(null);
+  const [draft, setDraft] = useState<TeamDraftState>({
+    teamId: team.teamId,
+    bans: [],
+    teamNote: '',
+    playerNotes: {},
+    updatedAt: 0,
+  });
+  const [copiedDiscord, setCopiedDiscord] = useState(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const detailsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setExpandedMatch(null);
+    let active = true;
+    fetchTeamDraft(team.teamId)
+      .then((loaded) => {
+        if (active) setDraft(loaded);
+      })
+      .catch(() => {
+        if (active) {
+          setDraft({
+            teamId: team.teamId,
+            bans: [],
+            teamNote: '',
+            playerNotes: {},
+            updatedAt: 0,
+          });
+        }
+      });
+    return () => {
+      active = false;
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, [team.teamId]);
+
+  const scheduleSave = (next: TeamDraftState) => {
+    setDraft(next);
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      void saveTeamDraftApi(team.teamId, {
+        bans: next.bans,
+        teamNote: next.teamNote,
+        playerNotes: next.playerNotes,
+      }).catch(() => {});
+    }, 350);
+  };
+
+  const handleChangeBans = (bans: BanPlanEntry[]) => {
+    scheduleSave({ ...draft, bans });
+  };
+
+  const handleAddBan = (championName: string, championKey: string, targetPlayer: string) => {
+    if (draft.bans.some((b) => b.championName.toLowerCase() === championName.toLowerCase())) {
+      return;
+    }
+    if (draft.bans.length >= 5) return;
+    const nextBans: BanPlanEntry[] = [
+      ...draft.bans,
+      {
+        priority: draft.bans.length + 1,
+        championName,
+        championKey,
+        targetPlayer,
+      },
+    ];
+    scheduleSave({ ...draft, bans: nextBans });
+  };
+
+  const handleToggleMatch = (match: ClashMatchDetail, playerLabel: string) => {
+    if (
+      expandedMatch &&
+      expandedMatch.match.matchId === match.matchId &&
+      expandedMatch.playerLabel === playerLabel
+    ) {
+      setExpandedMatch(null);
+      return;
+    }
+    setExpandedMatch({ match, playerLabel });
+    window.setTimeout(() => {
+      detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
+  };
+
+  const handleCopyDiscord = () => {
+    const text = formatDiscordExport(team, scouting, draft, region, lang);
+    void navigator.clipboard.writeText(text);
+    setCopiedDiscord(true);
+    setTimeout(() => setCopiedDiscord(false), 1800);
+  };
+
+  const playersToRender =
+    scouting?.players ||
+    team.members.map((m) => ({
+      gameName: m.gameName,
+      tagLine: m.tagLine,
+      position: m.position,
+      role: m.role,
+      topMastery: [],
+      recentChampions: { all: [], ranked: [], clash: [] },
+      clashMatches: [],
+      gamesAnalyzed: { all: 0, ranked: 0, clash: 0 },
+      badges: [],
+      fetchedAt: 0,
+    }));
+
+  return (
+    <section className="space-y-4">
+      {/* Team Banner */}
+      <div
+        className={`rounded-xl p-4 ${
+          team.isNextOpponent ? 'hextech-panel-gold' : 'hextech-panel'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div
+              className={`flex h-11 w-11 items-center justify-center rounded-lg border font-mono text-sm font-extrabold ${
+                team.isOwnTeam
+                  ? 'border-[#0AC8B9] bg-[#0AC8B9]/15 text-[#0AC8B9]'
+                  : team.isNextOpponent
+                  ? 'border-[#C8AA6E] bg-[#C8AA6E]/20 text-[#C8AA6E]'
+                  : 'border-[#1E3554] bg-[#091428] text-[#F0E6D2]'
+              }`}
+            >
+              {team.shortName || 'CLSH'}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-extrabold tracking-wide text-[#F0E6D2]">
+                  {team.name}
+                </h2>
+                {team.tier > 0 && (
+                  <span className="rounded border border-[#1E3554] bg-[#091428] px-2 py-0.5 text-[11px] font-semibold text-[#A09B8C]">
+                    {t('tierLabel')} {team.tier}
+                  </span>
+                )}
+                {team.isOwnTeam && (
+                  <span className="inline-flex items-center gap-1 rounded bg-[#0AC8B9]/20 px-2 py-0.5 text-[11px] font-bold text-[#0AC8B9]">
+                    <Shield className="h-3 w-3" />
+                    {t('yourTeam')}
+                  </span>
+                )}
+                {team.isNextOpponent && (
+                  <span className="inline-flex items-center gap-1 rounded bg-[#C8AA6E] px-2 py-0.5 text-[11px] font-bold text-[#091428]">
+                    <Swords className="h-3 w-3" />
+                    {t('nextOpponent')}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#A09B8C]">
+                {team.members.map((m) => `${m.gameName}#${m.tagLine}`).join(' · ')}
+              </p>
+            </div>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={buildOpGgMultiUrl(region, team.members)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#60A5FA]/50 bg-[#60A5FA]/10 px-3 py-1.5 text-xs font-bold text-[#60A5FA] transition hover:bg-[#60A5FA]/20"
+            >
+              {t('opggMulti')}
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <a
+              href={buildUGgMultiUrl(region, team.members)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#0AC8B9]/50 bg-[#0AC8B9]/10 px-3 py-1.5 text-xs font-bold text-[#0AC8B9] transition hover:bg-[#0AC8B9]/20"
+            >
+              {t('uggMulti')}
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E3554] bg-[#091428] px-3 py-1.5 text-xs font-semibold text-[#F0E6D2] transition hover:border-[#C8AA6E]/60 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              {t('refreshStats')}
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyDiscord}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#C8AA6E] bg-[#C8AA6E] px-3 py-1.5 text-xs font-bold text-[#091428] transition hover:bg-[#F0E6D2]"
+            >
+              {copiedDiscord ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  {t('copiedToast')}
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  {t('copyDiscord')}
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Ban Planner + Team Note */}
+        <div className="mt-4 grid grid-cols-1 gap-3 xl:grid-cols-3">
+          <div className="xl:col-span-2">
+            <BanPlanner
+              bans={draft.bans}
+              suggestions={scouting?.banSuggestions || []}
+              allChampions={allChampions}
+              ddragonVersion={ddragonVersion}
+              onChangeBans={handleChangeBans}
+            />
+          </div>
+          <div className="flex flex-col rounded-xl border border-[#1E3554] bg-[#0A1428]/90 p-3.5">
+            <label className="mb-1.5 text-xs font-bold uppercase tracking-wider text-[#C8AA6E]">
+              {t('teamNotesLabel')}
+            </label>
+            <textarea
+              value={draft.teamNote}
+              onChange={(e) => scheduleSave({ ...draft, teamNote: e.target.value })}
+              placeholder={t('teamNotesPlaceholder')}
+              rows={3}
+              className="flex-1 resize-none rounded-lg border border-[#1E3554] bg-[#091428] p-2.5 text-xs text-[#F0E6D2] placeholder-[#5B5A56] focus:border-[#C8AA6E] focus:outline-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Queue Filter + Loading/Error Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 rounded-lg border border-[#1E3554] bg-[#0A1428] p-1">
+          {(['clash', 'ranked', 'all'] as const).map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => {
+                setQueueFilter(q);
+                if (q !== 'clash') setExpandedMatch(null);
+              }}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                queueFilter === q
+                  ? 'bg-[#C8AA6E] text-[#091428]'
+                  : 'text-[#A09B8C] hover:text-[#F0E6D2]'
+              }`}
+            >
+              {q === 'clash'
+                ? t('queueFilterClash')
+                : q === 'ranked'
+                ? t('queueFilterRanked')
+                : t('queueFilterAll')}
+            </button>
+          ))}
+        </div>
+
+        {loading && (
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#0AC8B9]">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t('scoutingLoading')}
+          </div>
+        )}
+        {error && (
+          <div className="rounded-md border border-[#E84057]/50 bg-[#E84057]/10 px-3 py-1 text-xs text-[#E84057]">
+            {error}
+          </div>
+        )}
+      </div>
+
+      {/* 5 Player Cards Grid */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
+        {playersToRender.map((player) => {
+          const id = `${player.gameName}#${player.tagLine}`;
+          return (
+            <PlayerCard
+              key={id}
+              player={player}
+              region={region}
+              ddragonVersion={ddragonVersion}
+              queueFilter={queueFilter}
+              note={draft.playerNotes[id] || ''}
+              expandedMatchId={
+                expandedMatch?.playerLabel === id ? expandedMatch.match.matchId : null
+              }
+              onToggleMatch={handleToggleMatch}
+              onChangeNote={(val) =>
+                scheduleSave({
+                  ...draft,
+                  playerNotes: { ...draft.playerNotes, [id]: val },
+                })
+              }
+              onAddBan={handleAddBan}
+            />
+          );
+        })}
+      </div>
+
+      {/* Full-Width Expanded u.gg-style Clash Match Details */}
+      {expandedMatch && (
+        <div ref={detailsRef}>
+          <ClashMatchDetails
+            match={expandedMatch.match}
+            playerLabel={expandedMatch.playerLabel}
+            region={region}
+            ddragonVersion={ddragonVersion}
+            onClose={() => setExpandedMatch(null)}
+          />
+        </div>
+      )}
+    </section>
+  );
+};

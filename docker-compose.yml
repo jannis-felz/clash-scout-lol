@@ -1,0 +1,20 @@
+services:
+  clashscout:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clashscout
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - RIOT_API_KEY=${RIOT_API_KEY:-}
+      - DEFAULT_REGION=${DEFAULT_REGION:-euw1}
+    volumes:
+      - clashscout_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  clashscout_data:
