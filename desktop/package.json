@@ -1,17 +1,24 @@
 {
   "name": "clashscout-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "ClashScout — Native LoL Clash Bracket & Scouting Desktop App",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jannis-felz/clash-scout-lol.git"
+  },
   "private": true,
   "main": "dist/main.js",
   "scripts": {
     "prepare-app": "node scripts/prepare.mjs",
     "start": "npm run prepare-app && electron .",
-    "dist:win": "npm run prepare-app && electron-builder --win portable"
+    "dist:win": "npm run prepare-app && electron-builder --win nsis --publish never",
+    "release:win": "npm run prepare-app && electron-builder --win nsis --publish always",
+    "test": "npx tsc && node --test tests/*.test.js"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",
     "@fastify/static": "^8.0.4",
+    "electron-updater": "^6.3.0",
     "fastify": "^5.2.0"
   },
   "devDependencies": {
@@ -45,17 +52,34 @@
     "win": {
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": [
             "x64"
           ]
         }
       ],
-      "icon": "assets/icon.png",
-      "artifactName": "ClashScout.exe"
+      "icon": "assets/icon.ico",
+      "verifyUpdateCodeSignature": false
     },
-    "portable": {
-      "artifactName": "ClashScout.exe"
-    }
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createStartMenuShortcut": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "ClashScout",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "artifactName": "ClashScout-Setup.exe"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "jannis-felz",
+        "repo": "clash-scout-lol",
+        "releaseType": "release"
+      }
+    ]
   }
 }

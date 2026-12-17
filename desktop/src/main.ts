@@ -1,5 +1,21 @@
-import { app, BrowserWindow, Menu, nativeImage, shell, Tray } from 'electron';
+import {
+  app,
+  autoUpdater as nativeAutoUpdater,
+  BrowserWindow,
+  dialog,
+  Menu,
+  nativeImage,
+  Notification,
+  shell,
+  Tray,
+} from 'electron';
+import { autoUpdater } from 'electron-updater';
 import path from 'path';
+
+const APP_USER_MODEL_ID = 'com.clashscout.desktop';
+if (process.platform === 'win32') {
+  app.setAppUserModelId(APP_USER_MODEL_ID);
+}
 
 interface BackendServerHandle {
   port: number;
@@ -12,12 +28,20 @@ interface LcuStatusLike {
   inClash: boolean;
 }
 
+type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error';
+
+const startedHidden = process.argv.includes('--autostart');
+
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let serverHandle: BackendServerHandle | null = null;
 let isQuitting = false;
 let latestLcu: LcuStatusLike = { connected: false, inClash: false };
-let lastTrayStatus = '';
+let lastTraySignature = '';
+let updateState: UpdateState = 'idle';
+let updateVersion = '';
+let manualUpdateCheck = false;
+let updateCheckTimer: NodeJS.Timeout | null = null;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -29,7 +53,131 @@ if (!gotLock) {
 }
 
 function getIconPath(): string {
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  return path.join(__dirname, '..', 'assets', iconFile);
+}
+
+function getTrayIconPath(): string {
   return path.join(__dirname, '..', 'assets', 'icon.png');
+}
+
+function isAutoStartEnabled(): boolean {
+  if (!app.isPackaged) return false;
+  return app.getLoginItemSettings({
+    path: app.getPath('exe'),
+    args: ['--autostart'],
+  }).openAtLogin;
+}
+
+function setAutoStart(enabled: boolean): void {
+  if (!app.isPackaged) return;
+  app.setLoginItemSettings({
+    openAtLogin: enabled,
+    path: app.getPath('exe'),
+    args: ['--autostart'],
+  });
+}
+
+function installDownloadedUpdate(): void {
+  isQuitting = true;
+  autoUpdater.quitAndInstall(false, true);
+}
+
+function setupAutoUpdater(): void {
+  nativeAutoUpdater.on('before-quit-for-update', () => {
+    isQuitting = true;
+  });
+
+  if (!app.isPackaged) return;
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('checking-for-update', () => {
+    updateState = 'checking';
+    updateTrayMenu();
+  });
+
+  autoUpdater.on('update-available', (info) => {
+    updateState = 'available';
+    updateVersion = info.version;
+    updateTrayMenu();
+  });
+
+  autoUpdater.on('download-progress', () => {
+    if (updateState !== 'downloading') {
+      updateState = 'downloading';
+      updateTrayMenu();
+    }
+  });
+
+  autoUpdater.on('update-not-available', () => {
+    updateState = 'idle';
+    updateTrayMenu();
+    if (manualUpdateCheck) {
+      manualUpdateCheck = false;
+      void dialog.showMessageBox({
+        type: 'info',
+        title: 'ClashScout Updates',
+        message: `You are running the latest version (v${app.getVersion()}).`,
+      });
+    }
+  });
+
+  autoUpdater.on('update-downloaded', (info) => {
+    updateState = 'downloaded';
+    updateVersion = info.version;
+    updateTrayMenu();
+
+    if (manualUpdateCheck) {
+      manualUpdateCheck = false;
+      void dialog
+        .showMessageBox({
+          type: 'info',
+          title: 'ClashScout Update Ready',
+          message: `Version ${info.version} has been downloaded. Restart ClashScout to install it now?`,
+          buttons: ['Restart & Install', 'Later'],
+          defaultId: 0,
+          cancelId: 1,
+        })
+        .then((result) => {
+          if (result.response === 0) {
+            installDownloadedUpdate();
+          }
+        });
+      return;
+    }
+
+    if (Notification.isSupported()) {
+      new Notification({
+        title: 'ClashScout Update Ready',
+        body: `Version ${info.version} downloaded. Restart from the tray menu or close ClashScout to install.`,
+        icon: getIconPath(),
+      }).show();
+    }
+  });
+
+  autoUpdater.on('error', (err) => {
+    updateState = 'error';
+    updateTrayMenu();
+    console.error('Auto-updater error:', err);
+    if (manualUpdateCheck) {
+      manualUpdateCheck = false;
+      void dialog.showMessageBox({
+        type: 'error',
+        title: 'Update Check Failed',
+        message: `Could not check for updates: ${err.message}`,
+      });
+    }
+  });
+
+  setTimeout(() => {
+    void autoUpdater.checkForUpdates().catch(() => {});
+  }, 5000);
+
+  updateCheckTimer = setInterval(() => {
+    void autoUpdater.checkForUpdates().catch(() => {});
+  }, 4 * 60 * 60 * 1000);
 }
 
 function showMainWindow(): void {
@@ -39,7 +187,32 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
-function updateTrayMenu(): void {
+function buildUpdateMenuItem(): Electron.MenuItemConstructorOptions {
+  if (updateState === 'downloaded') {
+    return {
+      label: `Restart & Install Update (v${updateVersion})`,
+      click: () => installDownloadedUpdate(),
+    };
+  }
+  if (updateState === 'checking') {
+    return { label: 'Checking for Updates...', enabled: false };
+  }
+  if (updateState === 'available' || updateState === 'downloading') {
+    const suffix = updateVersion ? ` (v${updateVersion})` : '';
+    return { label: `Downloading Update${suffix}...`, enabled: false };
+  }
+  return {
+    label: 'Check for Updates',
+    enabled: app.isPackaged,
+    click: () => {
+      if (!app.isPackaged) return;
+      manualUpdateCheck = true;
+      void autoUpdater.checkForUpdates().catch(() => {});
+    },
+  };
+}
+
+function updateTrayMenu(force = false): void {
   if (!tray) return;
   const statusText = latestLcu.connected
     ? latestLcu.inClash
@@ -47,17 +220,31 @@ function updateTrayMenu(): void {
       : `LCU: Connected (${latestLcu.currentSummoner || 'Online'})`
     : 'LCU: Waiting for League Client';
 
-  if (statusText === lastTrayStatus) return;
-  lastTrayStatus = statusText;
+  const autoStartEnabled = isAutoStartEnabled();
+  const signature = `${statusText}|${updateState}|${updateVersion}|${autoStartEnabled}`;
+  if (!force && signature === lastTraySignature) return;
+  lastTraySignature = signature;
 
   const contextMenu = Menu.buildFromTemplate([
-    { label: 'ClashScout', enabled: false },
+    { label: `ClashScout v${app.getVersion()}`, enabled: false },
     { label: statusText, enabled: false },
     { type: 'separator' },
     {
       label: 'Open ClashScout',
       click: () => showMainWindow(),
     },
+    buildUpdateMenuItem(),
+    {
+      label: 'Start with Windows',
+      type: 'checkbox',
+      checked: autoStartEnabled,
+      enabled: app.isPackaged,
+      click: (item) => {
+        setAutoStart(item.checked);
+        updateTrayMenu(true);
+      },
+    },
+    { type: 'separator' },
     {
       label: 'Quit ClashScout',
       click: () => {
@@ -72,10 +259,10 @@ function updateTrayMenu(): void {
 }
 
 function createTray(): void {
-  const icon = nativeImage.createFromPath(getIconPath()).resize({ width: 16, height: 16 });
+  const icon = nativeImage.createFromPath(getTrayIconPath()).resize({ width: 16, height: 16 });
   tray = new Tray(icon);
   tray.on('double-click', () => showMainWindow());
-  updateTrayMenu();
+  updateTrayMenu(true);
 }
 
 function createMainWindow(port: number): void {
@@ -124,7 +311,9 @@ function createMainWindow(port: number): void {
   });
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
+    if (!startedHidden) {
+      mainWindow?.show();
+    }
   });
 
   mainWindow.on('close', (event) => {
@@ -169,10 +358,15 @@ app.whenReady().then(async () => {
 
   createTray();
   createMainWindow(serverHandle.port);
+  setupAutoUpdater();
 });
 
 app.on('before-quit', async () => {
   isQuitting = true;
+  if (updateCheckTimer) {
+    clearInterval(updateCheckTimer);
+    updateCheckTimer = null;
+  }
   if (serverHandle) {
     await serverHandle.close().catch(() => {});
     serverHandle = null;

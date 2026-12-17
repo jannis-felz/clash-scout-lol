@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 echo "===================================================="
-echo "  Building Standalone ClashScout.exe (Desktop App)"
+echo "  Building ClashScout Windows Installer (ClashScout-Setup.exe)"
 echo "===================================================="
 
 if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
@@ -21,6 +21,6 @@ fi
 
 echo ""
 echo "===================================================="
-echo "  SUCCESS! Standalone desktop app created at:"
-echo "  $PWD/release/ClashScout.exe"
+echo "  SUCCESS! Windows installer created at:"
+echo "  $PWD/release/ClashScout-Setup.exe"
 echo "===================================================="
