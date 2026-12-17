@@ -30,6 +30,7 @@ let store: StoreSchema = createEmptyStore();
 let persistTimer: NodeJS.Timeout | null = null;
 let writeInFlight = false;
 let dirtyAfterWrite = false;
+let isDirty = false;
 
 function createEmptyStore(): StoreSchema {
   return {
@@ -55,6 +56,7 @@ export function initDb(dataDir?: string): void {
 
   fs.mkdirSync(activeDataDir, { recursive: true });
   loadedPath = targetPath;
+  isDirty = false;
 
   if (fs.existsSync(targetPath)) {
     try {
@@ -96,12 +98,13 @@ function pruneMap<T extends { updatedAt: number }>(
 }
 
 async function flushAsync(): Promise<void> {
-  if (!loadedPath) return;
+  if (!loadedPath || !isDirty) return;
   if (writeInFlight) {
     dirtyAfterWrite = true;
     return;
   }
   writeInFlight = true;
+  isDirty = false;
   try {
     const targetPath = getStorePath();
     const tmpPath = `${targetPath}.tmp`;
@@ -109,7 +112,7 @@ async function flushAsync(): Promise<void> {
     await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
     await fs.promises.rename(tmpPath, targetPath);
   } catch {
-    // Ignore transient write errors
+    isDirty = true;
   } finally {
     writeInFlight = false;
     if (dirtyAfterWrite) {
@@ -121,11 +124,12 @@ async function flushAsync(): Promise<void> {
 
 function schedulePersist(): void {
   ensureInit();
+  isDirty = true;
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
     void flushAsync();
-  }, 400);
+  }, 800);
 }
 
 export function flushDbSync(): void {
@@ -133,12 +137,13 @@ export function flushDbSync(): void {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  if (!loadedPath) return;
+  if (!loadedPath || !isDirty) return;
   try {
     const targetPath = getStorePath();
     const tmpPath = `${targetPath}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(store), 'utf-8');
     fs.renameSync(tmpPath, targetPath);
+    isDirty = false;
   } catch {
     // Ignore flush error on shutdown
   }

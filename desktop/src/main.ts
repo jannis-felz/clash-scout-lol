@@ -18,6 +18,12 @@ if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID);
 }
 
+app.commandLine.appendSwitch(
+  'disable-features',
+  'MediaRouter,DialMediaRouteProvider,HardwareMediaKeyHandling'
+);
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
+
 interface BackendServerHandle {
   port: number;
   close: () => Promise<void>;
@@ -289,6 +295,8 @@ function createMainWindow(port: number): void {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: true,
+      spellcheck: false,
     },
   });
 
@@ -322,6 +330,10 @@ function createMainWindow(port: number): void {
       event.preventDefault();
       mainWindow?.hide();
     }
+  });
+
+  mainWindow.on('hide', () => {
+    mainWindow?.webContents.setBackgroundThrottling(true);
   });
 
   void mainWindow.loadURL(`http://127.0.0.1:${port}`);

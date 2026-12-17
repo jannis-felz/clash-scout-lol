@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const db = require('../dist/db');
+const { getAllChampions, getChampionById, getDDragonVersion, initDDragonCache } = require('../dist/ddragon');
 const { getDemoTeamScouting, getOfflineTestBracket } = require('../dist/demoData');
 const { getRegionalRouting } = require('../dist/riotClient');
 const { getLcuStatus, handleLcuHeartbeat, handleLcuSync } = require('../dist/routes');
@@ -176,5 +177,44 @@ describe('Backend unit tests', () => {
     const synced = handleLcuSync(demo);
     assert.equal(synced.inClash, true);
     assert.equal(db.loadBracketState('live')?.bracketId, demo.bracketId);
+  });
+
+  it('loads warm DDragon cache from disk without network calls', () => {
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clashscout-ddragon-'));
+    try {
+      fs.writeFileSync(
+        path.join(cacheDir, 'ddragon-cache.json'),
+        JSON.stringify({
+          version: '16.1.1',
+          savedAt: Date.now(),
+          champions: [{ id: 266, key: 'Aatrox', name: 'Aatrox' }],
+          spells: [],
+          runes: [],
+        }),
+        'utf-8'
+      );
+      initDDragonCache(cacheDir);
+      assert.equal(getDDragonVersion(), '16.1.1');
+      assert.equal(getChampionById(266).name, 'Aatrox');
+      assert.equal(getAllChampions().length, 1);
+    } finally {
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips writing store file when clean and writes once mutated', () => {
+    const cleanDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clashscout-dirty-'));
+    try {
+      db.initDb(cleanDir);
+      db.flushDbSync();
+      assert.equal(fs.existsSync(path.join(cleanDir, 'clashscout-store.json')), false);
+
+      db.updateSettings({ defaultRegion: 'kr' });
+      db.flushDbSync();
+      assert.equal(fs.existsSync(path.join(cleanDir, 'clashscout-store.json')), true);
+    } finally {
+      db.initDb(tmpDir);
+      fs.rmSync(cleanDir, { recursive: true, force: true });
+    }
   });
 });

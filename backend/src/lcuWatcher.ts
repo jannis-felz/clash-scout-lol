@@ -85,8 +85,19 @@ function readLockfile(filePath: string): LcuCredentials | null {
 }
 
 let lastWmicCheckAt = 0;
+let wmicBackoffMs = 30_000;
+let lastKnownLockfilePath = '';
 
 async function findLcuCredentials(): Promise<LcuCredentials | null> {
+  if (lastKnownLockfilePath) {
+    const fast = readLockfile(lastKnownLockfilePath);
+    if (fast) {
+      wmicBackoffMs = 30_000;
+      return fast;
+    }
+    lastKnownLockfilePath = '';
+  }
+
   const candidates = [
     'C:\\Riot Games\\League of Legends\\lockfile',
     'D:\\Riot Games\\League of Legends\\lockfile',
@@ -102,11 +113,15 @@ async function findLcuCredentials(): Promise<LcuCredentials | null> {
 
   for (const p of candidates) {
     const creds = readLockfile(p);
-    if (creds) return creds;
+    if (creds) {
+      lastKnownLockfilePath = p;
+      wmicBackoffMs = 30_000;
+      return creds;
+    }
   }
 
-  // Only check Windows process list at most once every 20s when lockfile is absent
-  if (process.platform === 'win32' && Date.now() - lastWmicCheckAt >= 20_000) {
+  // Exponential backoff (30s -> 60s) when lockfile is absent to avoid spawning PowerShell unnecessarily
+  if (process.platform === 'win32' && Date.now() - lastWmicCheckAt >= wmicBackoffMs) {
     lastWmicCheckAt = Date.now();
     try {
       const { stdout: taskOut } = await execAsync(
@@ -114,6 +129,7 @@ async function findLcuCredentials(): Promise<LcuCredentials | null> {
         { timeout: 1500 }
       );
       if (!taskOut.includes('LeagueClientUx.exe')) {
+        wmicBackoffMs = Math.min(60_000, wmicBackoffMs * 2);
         return null;
       }
       const { stdout } = await execAsync(
@@ -125,11 +141,13 @@ async function findLcuCredentials(): Promise<LcuCredentials | null> {
       if (portMatch && tokenMatch) {
         const port = parseInt(portMatch[1], 10);
         if (!Number.isNaN(port) && port > 0) {
+          wmicBackoffMs = 30_000;
           return { port, token: tokenMatch[1] };
         }
       }
+      wmicBackoffMs = Math.min(60_000, wmicBackoffMs * 2);
     } catch {
-      // LeagueClientUx.exe not running
+      wmicBackoffMs = Math.min(60_000, wmicBackoffMs * 2);
     }
   }
 
@@ -245,7 +263,16 @@ function formatRiotId(s: LcuSummoner): string {
   return s.gameName || s.displayName || '';
 }
 
+const MAX_SUMMONER_MEMO = 200;
 const summonerMemo = new Map<string, LcuSummoner>();
+
+function setSummonerMemo(key: string, value: LcuSummoner): void {
+  if (summonerMemo.size >= MAX_SUMMONER_MEMO && !summonerMemo.has(key)) {
+    const oldest = summonerMemo.keys().next().value;
+    if (oldest !== undefined) summonerMemo.delete(oldest);
+  }
+  summonerMemo.set(key, value);
+}
 
 async function resolveMemberSummoner(
   creds: LcuCredentials,
@@ -261,14 +288,14 @@ async function resolveMemberSummoner(
   if (puuid) {
     const res = await lcuGet<LcuSummoner>(creds, `/lol-summoner/v2/summoners/puuid/${puuid}`);
     if (res.data) {
-      summonerMemo.set(`p:${puuid}`, res.data);
+      setSummonerMemo(`p:${puuid}`, res.data);
       return res.data;
     }
   }
   if (summonerId && summonerId > 0) {
     const res = await lcuGet<LcuSummoner>(creds, `/lol-summoner/v1/summoners/${summonerId}`);
     if (res.data) {
-      summonerMemo.set(`s:${summonerId}`, res.data);
+      setSummonerMemo(`s:${summonerId}`, res.data);
       return res.data;
     }
   }
@@ -381,6 +408,12 @@ export function startLcuWatcher(onStatusChange?: (status: LcuStatus) => void): (
   let inChampSelect = false;
   let lastHeartbeatAt = 0;
   let lastStateSig = '';
+  let lastClashPollAt = 0;
+  let cachedCredsKey = '';
+  let cachedSummonerName = '';
+  let cachedRegion: PlatformRegion = 'euw1';
+  let cachedBracketId = 0;
+  let cachedMyRosterId = 0;
   let timer: NodeJS.Timeout | null = null;
 
   const emitHeartbeat = (status: Partial<LcuStatus>) => {
@@ -410,18 +443,28 @@ export function startLcuWatcher(onStatusChange?: (status: LcuStatus) => void): (
     const creds = await findLcuCredentials();
     if (!creds) {
       inChampSelect = false;
+      cachedCredsKey = '';
+      cachedSummonerName = '';
+      cachedBracketId = 0;
+      cachedMyRosterId = 0;
       clearChampSelectIfActive();
       emitHeartbeat({ connected: false, inClash: false });
       return;
     }
 
-    const [sumRes, regRes, clashPlayerRes, gameflowRes] = await Promise.all([
-      lcuGet<LcuSummoner>(creds, '/lol-summoner/v1/current-summoner'),
-      lcuGet<{ region?: string }>(creds, '/riotclient/region-locale'),
-      lcuGet<LcuClashPlayer>(creds, '/lol-clash/v1/player'),
-      lcuGet<{ phase?: string }>(creds, '/lol-gameflow/v1/session'),
-    ]);
+    const credsKey = `${creds.port}:${creds.token}`;
+    if (credsKey !== cachedCredsKey || !cachedSummonerName) {
+      const [sumRes, regRes] = await Promise.all([
+        lcuGet<LcuSummoner>(creds, '/lol-summoner/v1/current-summoner'),
+        lcuGet<{ region?: string }>(creds, '/riotclient/region-locale'),
+      ]);
+      if (!sumRes.data) return;
+      cachedCredsKey = credsKey;
+      cachedSummonerName = formatRiotId(sumRes.data);
+      cachedRegion = normalizeRegion(regRes.data?.region);
+    }
 
+    const gameflowRes = await lcuGet<{ phase?: string }>(creds, '/lol-gameflow/v1/session');
     const gameflowPhase = gameflowRes.data?.phase || '';
     inChampSelect = gameflowPhase === 'ChampSelect';
 
@@ -445,27 +488,41 @@ export function startLcuWatcher(onStatusChange?: (status: LcuStatus) => void): (
       clearChampSelectIfActive();
     }
 
-    if (!sumRes.data) return;
+    const now = Date.now();
+    if (now - lastClashPollAt < 10_000) {
+      emitHeartbeat({
+        connected: true,
+        currentSummoner: cachedSummonerName,
+        region: cachedRegion,
+        inClash: cachedBracketId > 0,
+      });
+      return;
+    }
+    lastClashPollAt = now;
 
-    const region = normalizeRegion(regRes.data?.region);
-    const fullName = formatRiotId(sumRes.data);
-    const bracketId = clashPlayerRes.data?.bracketId || 0;
-    const inClash = bracketId > 0;
+    const clashPlayerRes = await lcuGet<LcuClashPlayer>(creds, '/lol-clash/v1/player');
+    cachedBracketId = clashPlayerRes.data?.bracketId || 0;
+    cachedMyRosterId = clashPlayerRes.data?.rosterId || clashPlayerRes.data?.teamId || 0;
+    const inClash = cachedBracketId > 0;
 
     emitHeartbeat({
       connected: true,
-      currentSummoner: fullName,
-      region,
+      currentSummoner: cachedSummonerName,
+      region: cachedRegion,
       inClash,
     });
 
     if (!inClash) return;
 
+    const region = cachedRegion;
+    const fullName = cachedSummonerName;
+    const bracketId = cachedBracketId;
+    const myRosterId = cachedMyRosterId;
+
     const bracketRes = await lcuGet<LcuBracket>(creds, `/lol-clash/v1/bracket/${bracketId}`);
     const bracket = bracketRes.data;
     if (!bracket) return;
 
-    const myRosterId = clashPlayerRes.data?.rosterId || clashPlayerRes.data?.teamId || 0;
     const rosterIds = new Set<number>();
     if (myRosterId > 0) rosterIds.add(myRosterId);
     for (const m of bracket.matches || []) {

@@ -17,13 +17,13 @@ function run(cmd, cwd) {
 
 // 1. Install & build frontend
 if (!fs.existsSync(path.join(frontendDir, 'node_modules'))) {
-  run('npm install', frontendDir);
+  run('npm install --no-audit --no-fund --loglevel=error', frontendDir);
 }
 run('npm run build', frontendDir);
 
 // 2. Install & build backend
 if (!fs.existsSync(path.join(backendDir, 'node_modules'))) {
-  run('npm install', backendDir);
+  run('npm install --no-audit --no-fund --loglevel=error', backendDir);
 }
 run('npm run build', backendDir);
 

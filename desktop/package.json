@@ -47,7 +47,8 @@
       "package.json",
       "!**/*.map",
       "!**/*.d.ts",
-      "!**/*.md"
+      "!**/*.md",
+      "!node_modules/**/{test,__tests__,tests,docs,example,examples,*.md,*.d.ts,*.map,LICENSE*,CHANGELOG*}"
     ],
     "win": {
       "target": [
