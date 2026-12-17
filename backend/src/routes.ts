@@ -2,7 +2,12 @@ import { FastifyInstance, FastifyReply } from 'fastify';
 import fs from 'fs';
 import path from 'path';
 import {
+  getCachedClashTournaments,
+  getLiveBracketGames,
+} from './clashLiveTracker';
+import {
   clearPlayerAndMatchCache,
+  getDiscordWebhookUrl,
   getEffectiveApiKey,
   getSettings,
   getTeamDraft,
@@ -11,15 +16,43 @@ import {
   saveTeamDraft,
   updateSettings,
 } from './db';
-import { ensureDDragonLoaded, getAllChampions, getDDragonVersion } from './ddragon';
-import { testApiKey } from './riotClient';
+import { ensureDDragonLoaded, getAllChampions, getChampionById, getDDragonVersion } from './ddragon';
+import { buildDiscordScoutingEmbed, sendDiscordWebhook } from './discordWebhook';
+import {
+  getAccountByRiotId,
+  getActiveGameByPuuid,
+  getApiKeyHealth,
+  getClashTournaments,
+  markApiKeyStatusReset,
+  setApiKeyStatusListener,
+  testApiKey,
+} from './riotClient';
 import { buildTestBracket, resolveManualTeam, scoutTeam } from './scoutingService';
-import { BracketState, BracketTeam, LcuStatus, PlatformRegion } from './types';
+import {
+  BracketState,
+  BracketTeam,
+  ChampSelectState,
+  LcuStatus,
+  PlatformRegion,
+  TeamDraftState,
+  TeamScoutingResult,
+} from './types';
 
 let lcuStatus: LcuStatus = {
   connected: false,
   inClash: false,
   lastSeenAt: 0,
+};
+
+let champSelectState: ChampSelectState = {
+  active: false,
+  phase: 'NONE',
+  timeLeftMs: 0,
+  myTeamBans: [],
+  theirTeamBans: [],
+  myTeamPicks: [],
+  theirTeamPicks: [],
+  updatedAt: 0,
 };
 
 const sseClients = new Set<FastifyReply>();
@@ -83,19 +116,36 @@ export function handleLcuSync(payload: BracketState): LcuStatus {
   return lcuStatus;
 }
 
+export function getChampSelectState(): ChampSelectState {
+  return champSelectState;
+}
+
+export function handleChampSelectUpdate(state: ChampSelectState): ChampSelectState {
+  champSelectState = state;
+  broadcastSse('champ_select_updated', champSelectState);
+  return champSelectState;
+}
+
 export async function registerRoutes(
   app: FastifyInstance,
   options?: { isDesktop?: boolean }
 ): Promise<void> {
   const isDesktop = Boolean(options?.isDesktop);
 
+  setApiKeyStatusListener((health) => {
+    broadcastSse('api_key_status', health);
+  });
+
   app.get('/api/health', async () => {
     await ensureDDragonLoaded();
+    const keyHealth = getApiKeyHealth();
     return {
       ok: true,
       isDesktop,
       ddragonVersion: getDDragonVersion(),
       lcu: getLcuStatus(),
+      apiKeyStatus: keyHealth.status,
+      apiKeyErrorMessage: keyHealth.errorMessage,
     };
   });
 
@@ -106,6 +156,8 @@ export async function registerRoutes(
       Connection: 'keep-alive',
     });
     reply.raw.write(`event: lcu_status\ndata: ${JSON.stringify(getLcuStatus())}\n\n`);
+    reply.raw.write(`event: api_key_status\ndata: ${JSON.stringify(getApiKeyHealth())}\n\n`);
+    reply.raw.write(`event: champ_select_updated\ndata: ${JSON.stringify(getChampSelectState())}\n\n`);
     sseClients.add(reply);
 
     const keepAlive = setInterval(() => {
@@ -220,13 +272,99 @@ export async function registerRoutes(
     return getSettings();
   });
 
-  app.put('/api/settings', async (request) => {
+  app.put('/api/settings', async (request, reply) => {
     const body = (request.body || {}) as {
       riotApiKey?: string;
       defaultRegion?: PlatformRegion;
       cacheTtlMinutes?: number;
+      discordWebhookUrl?: string;
     };
-    return updateSettings(body);
+    try {
+      const updated = updateSettings(body);
+      if (typeof body.riotApiKey === 'string') {
+        markApiKeyStatusReset();
+      }
+      return updated;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid settings';
+      return reply.code(400).send({ error: msg });
+    }
+  });
+
+  app.post('/api/discord/webhook', async (request, reply) => {
+    const webhookUrl = getDiscordWebhookUrl();
+    if (!webhookUrl) {
+      return reply.code(400).send({ error: 'No Discord webhook URL configured' });
+    }
+
+    const body = (request.body || {}) as {
+      team?: BracketTeam;
+      scouting?: TeamScoutingResult | null;
+      draft?: TeamDraftState | null;
+      region?: PlatformRegion;
+      lang?: 'en' | 'de';
+    };
+    if (!body.team || !Array.isArray(body.team.members)) {
+      return reply.code(400).send({ error: 'Team payload required' });
+    }
+
+    const settings = getSettings();
+    const embedPayload = buildDiscordScoutingEmbed({
+      team: body.team,
+      scouting: body.scouting || null,
+      draft: body.draft || null,
+      region: body.region || settings.defaultRegion,
+      lang: body.lang === 'de' ? 'de' : 'en',
+    });
+
+    const result = await sendDiscordWebhook(webhookUrl, embedPayload);
+    if (!result.ok) {
+      return reply.code(502).send({ error: result.error || 'Failed to send Discord webhook' });
+    }
+    return { ok: true };
+  });
+
+  app.get('/api/clash/tournaments', async (request) => {
+    const query = (request.query || {}) as { region?: PlatformRegion };
+    const settings = getSettings();
+    const region = query.region || settings.defaultRegion;
+    const { key } = getEffectiveApiKey();
+    if (!key) {
+      return { tournaments: [], hasApiKey: false };
+    }
+    try {
+      const tournaments = await getCachedClashTournaments(region, getClashTournaments);
+      return { tournaments, hasApiKey: true };
+    } catch {
+      return { tournaments: [], hasApiKey: true };
+    }
+  });
+
+  app.get('/api/bracket/live-games', async () => {
+    const { key } = getEffectiveApiKey();
+    const liveBracket = loadBracketState('live');
+    if (!key || !liveBracket) {
+      return { liveGames: [] };
+    }
+    await ensureDDragonLoaded();
+    try {
+      const liveGames = await getLiveBracketGames(
+        liveBracket,
+        getActiveGameByPuuid,
+        async (region, gameName, tagLine) => {
+          const acc = await getAccountByRiotId(region, gameName, tagLine).catch(() => null);
+          return acc?.puuid || null;
+        },
+        (id) => getChampionById(id)
+      );
+      return { liveGames };
+    } catch {
+      return { liveGames: [] };
+    }
+  });
+
+  app.get('/api/lcu/champ-select', async () => {
+    return getChampSelectState();
   });
 
   app.post('/api/settings/test-key', async (request) => {

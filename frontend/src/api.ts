@@ -1,9 +1,13 @@
 import {
+  ApiKeyHealthStatus,
   AppSettings,
   BracketState,
   BracketTeam,
   ChampionMeta,
+  ChampSelectState,
+  ClashTournamentInfo,
   LcuStatus,
+  LiveBracketGame,
   PlatformRegion,
   TeamDraftState,
   TeamScoutingResult,
@@ -29,6 +33,8 @@ export function fetchHealth(): Promise<{
   isDesktop?: boolean;
   ddragonVersion: string;
   lcu: LcuStatus;
+  apiKeyStatus?: ApiKeyHealthStatus;
+  apiKeyErrorMessage?: string;
 }> {
   return apiFetch('/api/health');
 }
@@ -84,11 +90,40 @@ export function updateSettingsApi(input: {
   riotApiKey?: string;
   defaultRegion?: PlatformRegion;
   cacheTtlMinutes?: number;
+  discordWebhookUrl?: string;
 }): Promise<AppSettings> {
   return apiFetch('/api/settings', {
     method: 'PUT',
     body: JSON.stringify(input),
   });
+}
+
+export function postDiscordWebhookApi(input: {
+  team: BracketTeam;
+  scouting: TeamScoutingResult | null;
+  draft: TeamDraftState | null;
+  region: PlatformRegion;
+  lang: 'en' | 'de';
+}): Promise<{ ok: boolean }> {
+  return apiFetch('/api/discord/webhook', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function fetchClashTournaments(
+  region?: PlatformRegion
+): Promise<{ tournaments: ClashTournamentInfo[]; hasApiKey: boolean }> {
+  const qs = region ? `?region=${encodeURIComponent(region)}` : '';
+  return apiFetch(`/api/clash/tournaments${qs}`);
+}
+
+export function fetchLiveBracketGames(): Promise<{ liveGames: LiveBracketGame[] }> {
+  return apiFetch('/api/bracket/live-games');
+}
+
+export function fetchChampSelect(): Promise<ChampSelectState> {
+  return apiFetch('/api/lcu/champ-select');
 }
 
 export function testApiKeyApi(

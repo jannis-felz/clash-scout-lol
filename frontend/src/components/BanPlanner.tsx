@@ -2,13 +2,14 @@ import { Ban, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { getChampionIconUrl } from '../api';
 import { useI18n } from '../i18n';
-import { BanPlanEntry, BanSuggestion, ChampionMeta } from '../types';
+import { BanPlanEntry, BanSuggestion, ChampionMeta, ChampSelectState } from '../types';
 
 interface BanPlannerProps {
   bans: BanPlanEntry[];
   suggestions: BanSuggestion[];
   allChampions: ChampionMeta[];
   ddragonVersion: string;
+  champSelect?: ChampSelectState | null;
   onChangeBans: (next: BanPlanEntry[]) => void;
 }
 
@@ -25,10 +26,43 @@ export const BanPlanner: React.FC<BanPlannerProps> = React.memo(({
   suggestions,
   allChampions,
   ddragonVersion,
+  champSelect,
   onChangeBans,
 }) => {
   const { t } = useI18n();
   const [search, setSearch] = useState('');
+
+  const bannedIdSet = useMemo(() => {
+    if (!champSelect?.active) return new Set<number>();
+    return new Set<number>([...champSelect.myTeamBans, ...champSelect.theirTeamBans]);
+  }, [champSelect]);
+
+  const championIdByNameOrKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of allChampions) {
+      map.set(c.name.toLowerCase(), c.id);
+      map.set(c.key.toLowerCase(), c.id);
+    }
+    return map;
+  }, [allChampions]);
+
+  const isChampBanned = (championName: string, championKey: string, championId?: number): boolean => {
+    if (bannedIdSet.size === 0) return false;
+    if (typeof championId === 'number' && championId > 0 && bannedIdSet.has(championId)) {
+      return true;
+    }
+    const byName = championIdByNameOrKey.get(championName.toLowerCase());
+    if (byName !== undefined && bannedIdSet.has(byName)) return true;
+    const byKey = championIdByNameOrKey.get(championKey.toLowerCase());
+    return byKey !== undefined && bannedIdSet.has(byKey);
+  };
+
+  const phaseLabel =
+    champSelect?.phase === 'PLANNING'
+      ? t('champSelectPhasePlanning')
+      : champSelect?.phase === 'FINALIZATION'
+        ? t('champSelectPhaseFinal')
+        : t('champSelectPhaseBanPick');
 
   const filteredChampions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -74,11 +108,21 @@ export const BanPlanner: React.FC<BanPlannerProps> = React.memo(({
   return (
     <div className="rounded-xl border border-[#C8AA6E]/30 bg-[#0A1428]/90 p-3.5">
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Ban className="h-4 w-4 text-[#E84057]" />
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#F0E6D2]">
             {t('banPlannerTitle')}
           </h3>
+          {champSelect?.active && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#0AC8B9]/40 bg-[#0AC8B9]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0AC8B9]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#0AC8B9]" />
+              <span>{t('champSelectLiveLabel')}</span>
+              <span className="text-[#F0E6D2]/80">·</span>
+              <span>{phaseLabel}</span>
+              <span className="text-[#F0E6D2]/80">·</span>
+              <span>{Math.ceil(champSelect.timeLeftMs / 1000)}s</span>
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           {suggestions.length > 0 && (
@@ -118,10 +162,15 @@ export const BanPlanner: React.FC<BanPlannerProps> = React.memo(({
               </div>
             );
           }
+          const isLiveBanned = isChampBanned(ban.championName, ban.championKey);
           return (
             <div
               key={ban.championName}
-              className="flex h-12 items-center justify-between gap-2 rounded-lg border border-[#E84057]/50 bg-[#E84057]/10 px-2"
+              className={`flex h-12 items-center justify-between gap-2 rounded-lg border px-2 ${
+                isLiveBanned
+                  ? 'border-[#5B5A56]/50 bg-[#091428]/70'
+                  : 'border-[#E84057]/50 bg-[#E84057]/10'
+              }`}
             >
               <div className="flex min-w-0 items-center gap-2">
                 <span className="text-[10px] font-bold text-[#E84057]">P{slotIdx + 1}</span>
@@ -130,11 +179,24 @@ export const BanPlanner: React.FC<BanPlannerProps> = React.memo(({
                     decoding="async"
                   src={getChampionIconUrl(ddragonVersion, ban.championKey)}
                   alt={ban.championName}
-                  className="h-7 w-7 rounded border border-[#C8AA6E]/40 object-cover"
+                  className={`h-7 w-7 rounded border border-[#C8AA6E]/40 object-cover ${
+                    isLiveBanned ? 'opacity-50 grayscale' : ''
+                  }`}
                 />
                 <div className="min-w-0">
-                  <div className="truncate text-xs font-bold text-[#F0E6D2]">
-                    {ban.championName}
+                  <div className="flex items-center gap-1">
+                    <span
+                      className={`truncate text-xs font-bold text-[#F0E6D2] ${
+                        isLiveBanned ? 'line-through opacity-60' : ''
+                      }`}
+                    >
+                      {ban.championName}
+                    </span>
+                    {isLiveBanned && (
+                      <span className="shrink-0 rounded bg-[#E84057]/20 px-1 text-[9px] font-bold uppercase text-[#E84057]">
+                        {t('champSelectBannedTag')}
+                      </span>
+                    )}
                   </div>
                   {ban.targetPlayer && (
                     <div className="truncate text-[10px] text-[#A09B8C]">{ban.targetPlayer}</div>
@@ -197,6 +259,7 @@ export const BanPlanner: React.FC<BanPlannerProps> = React.memo(({
             </span>
             {suggestions.slice(0, 6).map((s) => {
               const alreadyBanned = bans.some((b) => b.championName === s.championName);
+              const isLiveBanned = isChampBanned(s.championName, s.championKey, s.championId);
               return (
                 <button
                   key={`${s.championName}-${s.targetPlayer}`}
@@ -222,9 +285,18 @@ export const BanPlanner: React.FC<BanPlannerProps> = React.memo(({
                     decoding="async"
                     src={getChampionIconUrl(ddragonVersion, s.championKey)}
                     alt={s.championName}
-                    className="h-4 w-4 rounded-full object-cover"
+                    className={`h-4 w-4 rounded-full object-cover ${
+                      isLiveBanned ? 'opacity-50 grayscale' : ''
+                    }`}
                   />
-                  <span className="font-semibold">{s.championName}</span>
+                  <span className={`font-semibold ${isLiveBanned ? 'line-through opacity-60' : ''}`}>
+                    {s.championName}
+                  </span>
+                  {isLiveBanned && (
+                    <span className="rounded bg-[#E84057]/20 px-1 text-[9px] font-bold uppercase text-[#E84057]">
+                      {t('champSelectBannedTag')}
+                    </span>
+                  )}
                   {s.targetRole && SHORT_ROLE[s.targetRole] && (
                     <span className="rounded bg-[#091428] px-1 text-[9px] font-bold text-[#0AC8B9]">
                       {SHORT_ROLE[s.targetRole]}

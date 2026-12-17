@@ -1,20 +1,31 @@
-import { Crown, Swords, Trophy } from 'lucide-react';
-import React from 'react';
+import { Crown, Radio, Swords, Trophy } from 'lucide-react';
+import React, { useState } from 'react';
+import { getChampionIconUrl } from '../api';
 import { useI18n } from '../i18n';
-import { BracketMatch, BracketState, BracketTeam } from '../types';
+import { BracketMatch, BracketState, BracketTeam, LiveBracketGame } from '../types';
 
 interface BracketViewProps {
   bracket: BracketState;
   selectedTeamId: string | null;
   onSelectTeam: (team: BracketTeam) => void;
+  liveGames?: LiveBracketGame[];
+  ddragonVersion?: string;
 }
 
 export const BracketView: React.FC<BracketViewProps> = React.memo(({
   bracket,
   selectedTeamId,
   onSelectTeam,
+  liveGames,
+  ddragonVersion = '15.1.1',
 }) => {
   const { t } = useI18n();
+  const [expandedLiveMatchId, setExpandedLiveMatchId] = useState<string | null>(null);
+
+  const liveGameByMatchId = new Map<string, LiveBracketGame>();
+  for (const g of liveGames || []) {
+    liveGameByMatchId.set(g.bracketMatchId, g);
+  }
 
   const teamMap = new Map<string, BracketTeam>();
   for (const tm of bracket.teams) {
@@ -141,15 +152,104 @@ export const BracketView: React.FC<BracketViewProps> = React.memo(({
                   </div>
                 )}
                 <div className="space-y-2">
-                  {roundMatches.map((m) => (
-                    <div
-                      key={m.matchId}
-                      className="space-y-1 rounded-lg border border-[#1E3554] bg-[#0A1428]/90 p-2"
-                    >
-                      {renderTeamSlot(m.team1Id, m)}
-                      {renderTeamSlot(m.team2Id, m)}
-                    </div>
-                  ))}
+                  {roundMatches.map((m) => {
+                    const liveGame = liveGameByMatchId.get(m.matchId);
+                    const isExpanded = expandedLiveMatchId === m.matchId;
+                    const blueParticipants =
+                      liveGame?.participants.filter((p) => p.teamId === 100) ?? [];
+                    const redParticipants =
+                      liveGame?.participants.filter((p) => p.teamId === 200) ?? [];
+
+                    return (
+                      <div
+                        key={m.matchId}
+                        className="space-y-1 rounded-lg border border-[#1E3554] bg-[#0A1428]/90 p-2"
+                      >
+                        {liveGame && (
+                          <div className="mb-1 flex items-center justify-end">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedLiveMatchId((prev) =>
+                                  prev === m.matchId ? null : m.matchId
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/25"
+                            >
+                              <Radio className="h-3 w-3 animate-pulse text-emerald-400" />
+                              <span>
+                                {`${t('liveMatchBadge')} · ${Math.max(
+                                  1,
+                                  Math.floor(liveGame.gameLengthSec / 60)
+                                )} ${t('liveMatchMinutes')}`}
+                              </span>
+                            </button>
+                          </div>
+                        )}
+
+                        {renderTeamSlot(m.team1Id, m)}
+                        {renderTeamSlot(m.team2Id, m)}
+
+                        {liveGame && isExpanded && (
+                          <div className="mt-1.5 space-y-2 rounded border border-[#1E3554] bg-[#091428] p-2 text-[11px]">
+                            <div>
+                              <div className="mb-1 font-bold uppercase tracking-wider text-[#C8AA6E]">
+                                {t('liveMatchPicksTitle')}
+                              </div>
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="w-8 text-[10px] font-bold text-[#0AC8B9]">
+                                    100
+                                  </span>
+                                  {blueParticipants.map((p, idx) => (
+                                    <img
+                                      key={`${p.puuid || p.championId}-b-${idx}`}
+                                      src={getChampionIconUrl(ddragonVersion, p.championKey)}
+                                      alt={p.championName}
+                                      title={`${p.riotId ? `${p.riotId} · ` : ''}${p.championName}`}
+                                      className="h-6 w-6 rounded border border-[#0AC8B9]/40 object-cover"
+                                    />
+                                  ))}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="w-8 text-[10px] font-bold text-rose-400">
+                                    200
+                                  </span>
+                                  {redParticipants.map((p, idx) => (
+                                    <img
+                                      key={`${p.puuid || p.championId}-r-${idx}`}
+                                      src={getChampionIconUrl(ddragonVersion, p.championKey)}
+                                      alt={p.championName}
+                                      title={`${p.riotId ? `${p.riotId} · ` : ''}${p.championName}`}
+                                      className="h-6 w-6 rounded border border-rose-500/40 object-cover"
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+
+                            {liveGame.bannedChampionIds.length > 0 && (
+                              <div>
+                                <div className="mb-1 font-bold uppercase tracking-wider text-[#A09B8C]">
+                                  {t('liveMatchBansTitle')}
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                  {liveGame.bannedChampionIds.map((champId, idx) => (
+                                    <span
+                                      key={`${champId}-${idx}`}
+                                      className="rounded border border-[#1E3554] bg-[#0F1B2E] px-1.5 py-0.5 font-mono text-[10px] text-[#A09B8C]"
+                                    >
+                                      #{champId}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );

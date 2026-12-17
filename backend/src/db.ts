@@ -4,21 +4,25 @@ import {
   AppSettings,
   BracketState,
   CachedMatchSummary,
+  CachedTimelineSummary,
   PlatformRegion,
   PlayerScoutingData,
   TeamDraftState,
 } from './types';
+import { isValidDiscordWebhookUrl, maskWebhookUrl } from './discordWebhook';
 
 interface StoreSchema {
   settings: Record<string, string>;
   brackets: Record<string, { payload: BracketState; updatedAt: number }>;
   playerCache: Record<string, { payload: PlayerScoutingData; updatedAt: number }>;
   matchCache: Record<string, { payload: CachedMatchSummary; updatedAt: number }>;
+  timelineCache: Record<string, { payload: CachedTimelineSummary; updatedAt: number }>;
   draftNotes: Record<string, { payload: TeamDraftState; updatedAt: number }>;
 }
 
 const MAX_PLAYER_CACHE = 150;
 const MAX_MATCH_CACHE = 400;
+const MAX_TIMELINE_CACHE = 150;
 
 let activeDataDir = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 let loadedPath = '';
@@ -33,6 +37,7 @@ function createEmptyStore(): StoreSchema {
     brackets: {},
     playerCache: {},
     matchCache: {},
+    timelineCache: {},
     draftNotes: {},
   };
 }
@@ -60,6 +65,7 @@ export function initDb(dataDir?: string): void {
         brackets: parsed.brackets || {},
         playerCache: parsed.playerCache || {},
         matchCache: parsed.matchCache || {},
+        timelineCache: parsed.timelineCache || {},
         draftNotes: parsed.draftNotes || {},
       };
       return;
@@ -167,6 +173,10 @@ function maskApiKey(key: string): string {
   return `${key.slice(0, 8)}...${key.slice(-4)}`;
 }
 
+export function getDiscordWebhookUrl(): string {
+  return (getSettingValue('discord_webhook_url') || '').trim();
+}
+
 export function getSettings(): AppSettings {
   const { key, source } = getEffectiveApiKey();
   const region =
@@ -175,6 +185,7 @@ export function getSettings(): AppSettings {
     'euw1';
   const ttlRaw = getSettingValue('cache_ttl_minutes');
   const ttl = ttlRaw ? Math.max(1, parseInt(ttlRaw, 10) || 15) : 15;
+  const webhook = getDiscordWebhookUrl();
 
   return {
     defaultRegion: region,
@@ -182,6 +193,8 @@ export function getSettings(): AppSettings {
     hasApiKey: Boolean(key),
     apiKeyMasked: maskApiKey(key),
     apiKeySource: source,
+    hasDiscordWebhook: Boolean(webhook),
+    discordWebhookMasked: maskWebhookUrl(webhook),
   };
 }
 
@@ -189,9 +202,17 @@ export function updateSettings(input: {
   riotApiKey?: string;
   defaultRegion?: PlatformRegion;
   cacheTtlMinutes?: number;
+  discordWebhookUrl?: string;
 }): AppSettings {
   if (typeof input.riotApiKey === 'string') {
     setSettingValue('riot_api_key', input.riotApiKey.trim());
+  }
+  if (typeof input.discordWebhookUrl === 'string') {
+    const trimmed = input.discordWebhookUrl.trim();
+    if (trimmed && !isValidDiscordWebhookUrl(trimmed)) {
+      throw new Error('Invalid Discord webhook URL');
+    }
+    setSettingValue('discord_webhook_url', trimmed);
   }
   if (input.defaultRegion) {
     setSettingValue('default_region', input.defaultRegion);
@@ -257,6 +278,7 @@ export function clearPlayerAndMatchCache(): void {
   ensureInit();
   store.playerCache = {};
   store.matchCache = {};
+  store.timelineCache = {};
   schedulePersist();
 }
 
@@ -275,6 +297,24 @@ export function setCachedMatch(summary: CachedMatchSummary): void {
   ensureInit();
   store.matchCache[summary.matchId] = { payload: summary, updatedAt: Date.now() };
   pruneMap(store.matchCache, MAX_MATCH_CACHE);
+  schedulePersist();
+}
+
+export function getCachedTimeline(matchId: string): CachedTimelineSummary | null {
+  ensureInit();
+  const entry = store.timelineCache[matchId];
+  if (!entry) return null;
+  const parsed = entry.payload;
+  if (!parsed || parsed.schemaVersion !== 1 || !Array.isArray(parsed.earlyFrames)) {
+    return null;
+  }
+  return parsed;
+}
+
+export function setCachedTimeline(summary: CachedTimelineSummary): void {
+  ensureInit();
+  store.timelineCache[summary.matchId] = { payload: summary, updatedAt: Date.now() };
+  pruneMap(store.timelineCache, MAX_TIMELINE_CACHE);
   schedulePersist();
 }
 
