@@ -31,6 +31,7 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 export function fetchHealth(): Promise<{
   ok: boolean;
   isDesktop?: boolean;
+  appVersion?: string;
   ddragonVersion: string;
   lcu: LcuStatus;
   apiKeyStatus?: ApiKeyHealthStatus;

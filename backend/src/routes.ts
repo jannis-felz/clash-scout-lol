@@ -128,9 +128,18 @@ export function handleChampSelectUpdate(state: ChampSelectState): ChampSelectSta
 
 export async function registerRoutes(
   app: FastifyInstance,
-  options?: { isDesktop?: boolean }
+  options?: { isDesktop?: boolean; appVersion?: string }
 ): Promise<void> {
   const isDesktop = Boolean(options?.isDesktop);
+  let fallbackVersion = '1.1.0';
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const pkg = require('../package.json') as { version?: string };
+    if (pkg?.version) fallbackVersion = pkg.version;
+  } catch {
+    // Use fallback version
+  }
+  const appVersion = options?.appVersion || fallbackVersion;
 
   setApiKeyStatusListener((health) => {
     broadcastSse('api_key_status', health);
@@ -142,6 +151,7 @@ export async function registerRoutes(
     return {
       ok: true,
       isDesktop,
+      appVersion,
       ddragonVersion: getDDragonVersion(),
       lcu: getLcuStatus(),
       apiKeyStatus: keyHealth.status,

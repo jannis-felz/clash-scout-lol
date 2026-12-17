@@ -212,6 +212,22 @@ export const en = {
   objectiveFocusGrubs: 'Grubs / Herald Focus',
   objectiveFocusDragon: 'Early Dragon Focus',
   objectiveFocusBalanced: 'Balanced Objectives',
+
+  // About Modal
+  about: 'About',
+  aboutTitle: 'About ClashScout',
+  aboutVersionLabel: 'App Version',
+  aboutPatchLabel: 'Data Dragon Patch',
+  aboutModeLabel: 'Mode',
+  aboutModeDesktop: 'Windows Desktop App',
+  aboutModeWeb: 'Web / Browser',
+  aboutAutoUpdateInfo:
+    'Automatically checks GitHub Releases 5s after startup and every 4 hours in the background. Downloaded updates install when you restart or quit from the tray.',
+  aboutCheckUpdatesBtn: 'Check for Updates',
+  aboutCheckingUpdates: 'Checking...',
+  aboutOpenReleases: 'GitHub Releases',
+  quitApp: 'Quit',
+  quitAppTooltip: 'Quit ClashScout completely (also installs pending updates)',
 };
 
 export type TranslationKeys = keyof typeof en;

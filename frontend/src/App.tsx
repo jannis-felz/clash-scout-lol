@@ -22,6 +22,9 @@ const ManualLookupPanel = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
+const AboutModal = lazy(() =>
+  import('./components/AboutModal').then((m) => ({ default: m.AboutModal }))
+);
 import {
   ApiKeyHealthStatus,
   AppSettings,
@@ -59,12 +62,14 @@ export function App() {
   const [loadingTournaments, setLoadingTournaments] = useState(false);
   const [liveGames, setLiveGames] = useState<LiveBracketGame[]>([]);
   const [ddragonVersion, setDdragonVersion] = useState('15.1.1');
+  const [appVersion, setAppVersion] = useState('1.1.0');
   const [isDesktop, setIsDesktop] = useState<boolean>(() => {
     const w = window as unknown as { clashScoutDesktop?: { isDesktop?: boolean } };
     return Boolean(w.clashScoutDesktop?.isDesktop);
   });
   const [allChampions, setAllChampions] = useState<ChampionMeta[]>([]);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
 
   const [bracket, setBracket] = useState<BracketState | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<BracketTeam | null>(null);
@@ -114,6 +119,7 @@ export function App() {
     void fetchHealth()
       .then((h) => {
         setDdragonVersion(h.ddragonVersion);
+        if (h.appVersion) setAppVersion(h.appVersion);
         setLcuStatus(h.lcu);
         setIsDesktop(Boolean(h.isDesktop));
         if (h.apiKeyStatus) setApiKeyStatus(h.apiKeyStatus);
@@ -266,6 +272,7 @@ export function App() {
         lcuStatus={lcuStatus}
         isDesktop={isDesktop}
         onOpenSettings={() => setShowSettings(true)}
+        onOpenAbout={() => setShowAbout(true)}
       />
 
       <main className="mx-auto max-w-[1600px] space-y-5 px-4 pt-5">
@@ -421,6 +428,17 @@ export function App() {
               setSettings(next);
               if (next.hasApiKey) setApiKeyStatus('ok');
             }}
+          />
+        </Suspense>
+      )}
+
+      {showAbout && (
+        <Suspense fallback={null}>
+          <AboutModal
+            appVersion={appVersion}
+            ddragonVersion={ddragonVersion}
+            isDesktop={isDesktop}
+            onClose={() => setShowAbout(false)}
           />
         </Suspense>
       )}
