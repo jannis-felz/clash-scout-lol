@@ -1,12 +1,14 @@
 import {
   getCachedMatch,
   getCachedPlayer,
+  getCachedTimeline,
   getEffectiveApiKey,
   getSettings,
   loadBracketState,
   saveBracketState,
   setCachedMatch,
   setCachedPlayer,
+  setCachedTimeline,
 } from './db';
 import {
   ensureDDragonLoaded,
@@ -24,16 +26,20 @@ import {
   getLeagueEntriesByTier,
   getMatchById,
   getMatchIdsByPuuid,
+  getMatchTimelineById,
   getSummonerById,
   getSummonerByPuuid,
   getTopMasteriesByPuuid,
   RiotMatchDto,
 } from './riotClient';
+import { buildSelfScoutTargets, detectTeamSynergies } from './teamAnalysis';
+import { analyzeTeamTimelines, parseTimelineDtoToCached } from './timelineAnalyzer';
 import {
   BanSuggestion,
   BracketState,
   BracketTeam,
   CachedMatchSummary,
+  CachedTimelineSummary,
   ChampionMasterySummary,
   ClashMatchDetail,
   ClashPosition,
@@ -864,6 +870,7 @@ async function scoutTeamInternal(
         clash: clashMatches.length,
       },
       badges,
+      recentMatchIds: p.matchIds,
       fetchedAt: Date.now(),
     };
 
@@ -877,13 +884,104 @@ async function scoutTeamInternal(
     if (p) players.push(p);
   }
 
+  // Gather all cached matches for synergy detection (0 extra API calls)
+  const allTeamMatchesMap = new Map<string, CachedMatchSummary>(matchMap);
+  for (const player of players) {
+    for (const mId of player.recentMatchIds || []) {
+      if (!allTeamMatchesMap.has(mId)) {
+        const cached = getCachedMatch(mId);
+        if (cached) allTeamMatchesMap.set(mId, cached);
+      }
+    }
+    for (const cm of player.clashMatches || []) {
+      if (!allTeamMatchesMap.has(cm.matchId)) {
+        const cached = getCachedMatch(cm.matchId);
+        if (cached) allTeamMatchesMap.set(cm.matchId, cached);
+      }
+    }
+  }
+
+  const banSuggestions = buildBanSuggestions(players);
+  const synergyPairs = detectTeamSynergies(players, Array.from(allTeamMatchesMap.values()), 3);
+  const selfScoutTargets = team.isOwnTeam
+    ? buildSelfScoutTargets(players, banSuggestions)
+    : undefined;
+
+  // Bounded timeline analysis (max 5 uncached timelines per team scout)
+  const timelineCandidateIds: string[] = [];
+  const seenTimelineIds = new Set<string>();
+  const jungler = players.find(
+    (pl) => pl.position === 'JUNGLE' || pl.mainSoloRole === 'JUNGLE'
+  );
+  const orderedPlayersForTimeline = jungler
+    ? [jungler, ...players.filter((pl) => pl !== jungler)]
+    : players;
+
+  for (const pl of orderedPlayersForTimeline) {
+    for (const cm of pl.clashMatches || []) {
+      if (!seenTimelineIds.has(cm.matchId)) {
+        seenTimelineIds.add(cm.matchId);
+        timelineCandidateIds.push(cm.matchId);
+      }
+    }
+    for (const mId of pl.recentMatchIds || []) {
+      if (!seenTimelineIds.has(mId)) {
+        seenTimelineIds.add(mId);
+        timelineCandidateIds.push(mId);
+      }
+    }
+    if (timelineCandidateIds.length >= 5) break;
+  }
+
+  const selectedTimelineIds = timelineCandidateIds.slice(0, 5);
+  const timelines: CachedTimelineSummary[] = [];
+  const missingTimelineIds: string[] = [];
+  for (const mId of selectedTimelineIds) {
+    const cachedTl = getCachedTimeline(mId);
+    if (cachedTl) {
+      timelines.push(cachedTl);
+    } else {
+      missingTimelineIds.push(mId);
+    }
+  }
+
+  await runWithConcurrency(missingTimelineIds, 3, async (mId) => {
+    try {
+      const rawTl = await getMatchTimelineById(region, mId);
+      const parsed = parseTimelineDtoToCached(mId, rawTl);
+      setCachedTimeline(parsed);
+      timelines.push(parsed);
+    } catch {
+      // Skip individual timeline failure
+    }
+  });
+
+  let earlyTendencies = undefined;
+  if (timelines.length > 0) {
+    const tlAnalysis = analyzeTeamTimelines(players, timelines);
+    earlyTendencies = tlAnalysis.earlyTendencies;
+    for (const pl of players) {
+      if (!pl.puuid) continue;
+      const extraBadges = tlAnalysis.badgesByPuuid[pl.puuid];
+      if (!extraBadges || extraBadges.length === 0) continue;
+      for (const b of extraBadges) {
+        if (!pl.badges.some((existing) => existing.type === b.type)) {
+          pl.badges.push(b);
+        }
+      }
+    }
+  }
+
   return {
     teamId: team.teamId,
     teamName: team.name,
     shortName: team.shortName,
     region,
     players,
-    banSuggestions: buildBanSuggestions(players),
+    banSuggestions,
+    selfScoutTargets,
+    synergyPairs,
+    earlyTendencies,
     fetchedAt: Date.now(),
   };
 }

@@ -20,11 +20,17 @@ export type ClashPosition =
   | 'FILL'
   | 'UNSELECTED';
 
+export type ApiKeyHealthStatus = 'ok' | 'expired' | 'missing';
+
 export type WarnBadgeType =
   | 'OTP'
   | 'HOTSTREAK'
   | 'OFF_ROLE'
-  | 'CLASH_POCKET_PICK';
+  | 'CLASH_POCKET_PICK'
+  | 'EARLY_INVADE'
+  | 'JGL_PATH_TOP'
+  | 'JGL_PATH_BOT'
+  | 'CAMPS_LANE';
 
 export interface WarnBadge {
   type: WarnBadgeType;
@@ -148,6 +154,7 @@ export interface PlayerScoutingData {
     clash: number;
   };
   badges: WarnBadge[];
+  recentMatchIds?: string[];
   error?: string;
   fetchedAt: number;
 }
@@ -206,6 +213,45 @@ export interface BanSuggestion {
   detail: string;
 }
 
+export interface SelfScoutBackupChampion {
+  championId: number;
+  championName: string;
+  championKey: string;
+  games: number;
+  winrate: number;
+}
+
+export interface SelfScoutTarget {
+  targetPlayer: string;
+  targetRole?: ClashPosition;
+  championId: number;
+  championName: string;
+  championKey: string;
+  reason: BanSuggestion['reason'];
+  detail: string;
+  backupChampions: SelfScoutBackupChampion[];
+}
+
+export interface TeamSynergyPair {
+  playerA: string;
+  playerB: string;
+  roleA: ClashPosition;
+  roleB: ClashPosition;
+  sharedGames: number;
+  sharedWins: number;
+  winrate: number;
+  clashGames: number;
+}
+
+export interface TeamEarlyTendencies {
+  analyzedMatches: number;
+  jungleStartTopPct: number;
+  jungleStartBotPct: number;
+  invadeRatePct: number;
+  preferredGankLane: ClashPosition | null;
+  preferredGankSharePct: number;
+}
+
 export interface TeamScoutingResult {
   teamId: string;
   teamName: string;
@@ -213,6 +259,9 @@ export interface TeamScoutingResult {
   region: PlatformRegion;
   players: PlayerScoutingData[];
   banSuggestions: BanSuggestion[];
+  selfScoutTargets?: SelfScoutTarget[];
+  synergyPairs?: TeamSynergyPair[];
+  earlyTendencies?: TeamEarlyTendencies;
   fetchedAt: number;
 }
 
@@ -238,6 +287,8 @@ export interface AppSettings {
   hasApiKey: boolean;
   apiKeyMasked: string;
   apiKeySource: 'ui' | 'env' | 'none';
+  hasDiscordWebhook: boolean;
+  discordWebhookMasked: string;
 }
 
 export interface LcuStatus {
@@ -256,4 +307,78 @@ export interface CachedMatchSummary {
   gameDuration: number;
   teams: Array<Omit<MatchTeamSummary, 'participants'>>;
   participants: MatchParticipantDetail[];
+}
+
+export interface ClashTournamentSchedule {
+  id: number;
+  registrationTime: number;
+  startTime: number;
+  cancelled: boolean;
+}
+
+export interface ClashTournamentInfo {
+  id: number;
+  themeId: number;
+  nameKey: string;
+  nameKeySecondary: string;
+  schedule: ClashTournamentSchedule[];
+}
+
+export interface LiveBracketParticipant {
+  puuid: string;
+  riotId: string;
+  championId: number;
+  championName: string;
+  championKey: string;
+  teamId: 100 | 200;
+}
+
+export interface LiveBracketGame {
+  gameId: number;
+  bracketMatchId: string;
+  team1Id: string;
+  team2Id: string;
+  gameLengthSec: number;
+  gameStartTime: number;
+  bannedChampionIds: number[];
+  participants: LiveBracketParticipant[];
+}
+
+export interface ChampSelectSlot {
+  cellId: number;
+  championId: number;
+  championPickIntent: number;
+  assignedPosition: ClashPosition;
+  completed: boolean;
+}
+
+export interface ChampSelectState {
+  active: boolean;
+  phase: 'PLANNING' | 'BAN_PICK' | 'FINALIZATION' | 'NONE';
+  timeLeftMs: number;
+  myTeamBans: number[];
+  theirTeamBans: number[];
+  myTeamPicks: ChampSelectSlot[];
+  theirTeamPicks: ChampSelectSlot[];
+  updatedAt: number;
+}
+
+export interface CachedTimelineSummary {
+  schemaVersion: number;
+  matchId: string;
+  frameInterval: number;
+  participants: Array<{ participantId: number; puuid: string }>;
+  earlyFrames: Array<{
+    timestamp: number;
+    positions: Record<number, { x: number; y: number }>;
+  }>;
+  earlyEvents: Array<{
+    type: 'CHAMPION_KILL' | 'WARD_PLACED';
+    timestamp: number;
+    killerId?: number;
+    victimId?: number;
+    assistingParticipantIds?: number[];
+    creatorId?: number;
+    position?: { x: number; y: number };
+  }>;
 }

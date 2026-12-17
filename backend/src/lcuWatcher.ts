@@ -4,11 +4,13 @@ import fs from 'fs';
 import https from 'https';
 import path from 'path';
 import { promisify } from 'util';
-import { handleLcuHeartbeat, handleLcuSync } from './routes';
+import { handleChampSelectUpdate, handleLcuHeartbeat, handleLcuSync } from './routes';
 import {
   BracketMatch,
   BracketState,
   BracketTeam,
+  ChampSelectSlot,
+  ChampSelectState,
   ClashPosition,
   LcuStatus,
   PlatformRegion,
@@ -273,11 +275,113 @@ async function resolveMemberSummoner(
   return null;
 }
 
+export const EMPTY_CHAMP_SELECT: ChampSelectState = {
+  active: false,
+  phase: 'NONE',
+  timeLeftMs: 0,
+  myTeamBans: [],
+  theirTeamBans: [],
+  myTeamPicks: [],
+  theirTeamPicks: [],
+  updatedAt: 0,
+};
+
+function parseChampSelectSlots(arr: unknown): ChampSelectSlot[] {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((slot) => {
+      const cellId = typeof slot.cellId === 'number' ? slot.cellId : 0;
+      const championId = typeof slot.championId === 'number' ? slot.championId : 0;
+      const championPickIntent =
+        typeof slot.championPickIntent === 'number' ? slot.championPickIntent : 0;
+      const assignedPosition = normalizePosition(
+        typeof slot.assignedPosition === 'string' ? slot.assignedPosition : undefined
+      );
+      return {
+        cellId,
+        championId,
+        championPickIntent,
+        assignedPosition,
+        completed: Boolean(championId > 0),
+      };
+    });
+}
+
+export function normalizeChampSelectSession(
+  raw: unknown,
+  nowMs = Date.now()
+): ChampSelectState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...EMPTY_CHAMP_SELECT, updatedAt: nowMs };
+  }
+
+  const session = raw as {
+    timer?: { phase?: unknown; adjustedTimeLeftInPhase?: unknown };
+    myTeam?: unknown;
+    theirTeam?: unknown;
+    actions?: unknown;
+  };
+
+  const rawPhase = typeof session.timer?.phase === 'string' ? session.timer.phase.toUpperCase() : '';
+  const phase: ChampSelectState['phase'] =
+    rawPhase === 'PLANNING' || rawPhase === 'BAN_PICK' || rawPhase === 'FINALIZATION'
+      ? rawPhase
+      : 'BAN_PICK';
+
+  const timeLeftMs =
+    typeof session.timer?.adjustedTimeLeftInPhase === 'number' &&
+    Number.isFinite(session.timer.adjustedTimeLeftInPhase)
+      ? Math.max(0, session.timer.adjustedTimeLeftInPhase)
+      : 0;
+
+  const myTeamPicks = parseChampSelectSlots(session.myTeam);
+  const theirTeamPicks = parseChampSelectSlots(session.theirTeam);
+  const myCellIds = new Set(myTeamPicks.map((slot) => slot.cellId));
+
+  const myBanSet = new Set<number>();
+  const theirBanSet = new Set<number>();
+
+  if (Array.isArray(session.actions)) {
+    for (const group of session.actions) {
+      if (!Array.isArray(group)) continue;
+      for (const action of group) {
+        if (!action || typeof action !== 'object') continue;
+        const a = action as Record<string, unknown>;
+        if (a.type !== 'ban' || a.completed !== true) continue;
+        const championId = typeof a.championId === 'number' ? a.championId : 0;
+        if (championId <= 0) continue;
+        const actorCellId = typeof a.actorCellId === 'number' ? a.actorCellId : -1;
+        if (myCellIds.has(actorCellId)) {
+          myBanSet.add(championId);
+        } else {
+          theirBanSet.add(championId);
+        }
+      }
+    }
+  }
+
+  return {
+    active: true,
+    phase,
+    timeLeftMs,
+    myTeamBans: Array.from(myBanSet),
+    theirTeamBans: Array.from(theirBanSet),
+    myTeamPicks,
+    theirTeamPicks,
+    updatedAt: nowMs,
+  };
+}
+
 export function startLcuWatcher(onStatusChange?: (status: LcuStatus) => void): () => void {
   let stopped = false;
   let lastSyncHash = '';
+  let lastChampSelectHash = '';
+  let champSelectActive = false;
+  let inChampSelect = false;
   let lastHeartbeatAt = 0;
   let lastStateSig = '';
+  let timer: NodeJS.Timeout | null = null;
 
   const emitHeartbeat = (status: Partial<LcuStatus>) => {
     const sig = `${Boolean(status.connected)}|${status.currentSummoner || ''}|${status.region || ''}|${Boolean(
@@ -292,20 +396,54 @@ export function startLcuWatcher(onStatusChange?: (status: LcuStatus) => void): (
     }
   };
 
+  const clearChampSelectIfActive = () => {
+    if (champSelectActive) {
+      champSelectActive = false;
+      lastChampSelectHash = '';
+      handleChampSelectUpdate({ ...EMPTY_CHAMP_SELECT, updatedAt: Date.now() });
+    }
+  };
+
   const tick = async () => {
     if (stopped) return;
 
     const creds = await findLcuCredentials();
     if (!creds) {
+      inChampSelect = false;
+      clearChampSelectIfActive();
       emitHeartbeat({ connected: false, inClash: false });
       return;
     }
 
-    const [sumRes, regRes, clashPlayerRes] = await Promise.all([
+    const [sumRes, regRes, clashPlayerRes, gameflowRes] = await Promise.all([
       lcuGet<LcuSummoner>(creds, '/lol-summoner/v1/current-summoner'),
       lcuGet<{ region?: string }>(creds, '/riotclient/region-locale'),
       lcuGet<LcuClashPlayer>(creds, '/lol-clash/v1/player'),
+      lcuGet<{ phase?: string }>(creds, '/lol-gameflow/v1/session'),
     ]);
+
+    const gameflowPhase = gameflowRes.data?.phase || '';
+    inChampSelect = gameflowPhase === 'ChampSelect';
+
+    if (inChampSelect) {
+      const csRes = await lcuGet<unknown>(creds, '/lol-champ-select/v1/session');
+      const csState = normalizeChampSelectSession(csRes.data);
+      if (csState.active) {
+        const csHash = crypto
+          .createHash('sha256')
+          .update(JSON.stringify({ ...csState, updatedAt: 0 }))
+          .digest('hex');
+        if (csHash !== lastChampSelectHash) {
+          lastChampSelectHash = csHash;
+          champSelectActive = true;
+          handleChampSelectUpdate(csState);
+        }
+      } else {
+        clearChampSelectIfActive();
+      }
+    } else {
+      clearChampSelectIfActive();
+    }
 
     if (!sumRes.data) return;
 
@@ -413,13 +551,30 @@ export function startLcuWatcher(onStatusChange?: (status: LcuStatus) => void): (
     }
   };
 
-  void tick();
-  const timer = setInterval(() => {
-    void tick();
-  }, 5000);
+  const scheduleNext = () => {
+    if (stopped) return;
+    const delay = inChampSelect ? 1500 : 5000;
+    timer = setTimeout(() => {
+      void runTick();
+    }, delay);
+  };
+
+  const runTick = async () => {
+    if (stopped) return;
+    try {
+      await tick();
+    } finally {
+      scheduleNext();
+    }
+  };
+
+  void runTick();
 
   return () => {
     stopped = true;
-    clearInterval(timer);
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
   };
 }

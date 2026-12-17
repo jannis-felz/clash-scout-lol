@@ -1,13 +1,17 @@
-import { AlertCircle, Gamepad2, RefreshCw, Search, Swords } from 'lucide-react';
+import { AlertCircle, ExternalLink, Gamepad2, RefreshCw, Search, ShieldAlert, Swords } from 'lucide-react';
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   fetchBracket,
+  fetchChampSelect,
+  fetchClashTournaments,
   fetchDDragonChampions,
   fetchHealth,
+  fetchLiveBracketGames,
   fetchSettings,
   scoutTeamApi,
 } from './api';
 import { BracketView } from './components/BracketView';
+import { ClashCalendarCard } from './components/ClashCalendarCard';
 import { AppMode, Header } from './components/Header';
 import { TeamDashboard } from './components/TeamDashboard';
 import { useI18n } from './i18n';
@@ -19,11 +23,15 @@ const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
 import {
+  ApiKeyHealthStatus,
   AppSettings,
   BracketState,
   BracketTeam,
   ChampionMeta,
+  ChampSelectState,
+  ClashTournamentInfo,
   LcuStatus,
+  LiveBracketGame,
   TeamScoutingResult,
 } from './types';
 
@@ -42,7 +50,14 @@ export function App() {
     hasApiKey: false,
     apiKeyMasked: '',
     apiKeySource: 'none',
+    hasDiscordWebhook: false,
+    discordWebhookMasked: '',
   });
+  const [apiKeyStatus, setApiKeyStatus] = useState<ApiKeyHealthStatus>('ok');
+  const [champSelect, setChampSelect] = useState<ChampSelectState | null>(null);
+  const [tournaments, setTournaments] = useState<ClashTournamentInfo[]>([]);
+  const [loadingTournaments, setLoadingTournaments] = useState(false);
+  const [liveGames, setLiveGames] = useState<LiveBracketGame[]>([]);
   const [ddragonVersion, setDdragonVersion] = useState('15.1.1');
   const [isDesktop, setIsDesktop] = useState<boolean>(() => {
     const w = window as unknown as { clashScoutDesktop?: { isDesktop?: boolean } };
@@ -101,7 +116,12 @@ export function App() {
         setDdragonVersion(h.ddragonVersion);
         setLcuStatus(h.lcu);
         setIsDesktop(Boolean(h.isDesktop));
+        if (h.apiKeyStatus) setApiKeyStatus(h.apiKeyStatus);
       })
+      .catch(() => {});
+
+    void fetchChampSelect()
+      .then(setChampSelect)
       .catch(() => {});
 
     void fetchSettings()
@@ -133,6 +153,48 @@ export function App() {
     };
   }, [mode, applyBracket]);
 
+  // Load upcoming Clash tournaments for empty Live Clash state
+  useEffect(() => {
+    if (mode !== 'live' || bracket) return;
+    let active = true;
+    setLoadingTournaments(true);
+    fetchClashTournaments(settings.defaultRegion)
+      .then((res) => {
+        if (active) setTournaments(res.tournaments || []);
+      })
+      .catch(() => {
+        if (active) setTournaments([]);
+      })
+      .finally(() => {
+        if (active) setLoadingTournaments(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, bracket, settings.defaultRegion, settings.hasApiKey]);
+
+  // Poll spectator live games for other bracket matches every 45s
+  useEffect(() => {
+    if (mode !== 'live' || !bracket || !settings.hasApiKey) {
+      setLiveGames([]);
+      return;
+    }
+    let active = true;
+    const loadLive = () => {
+      fetchLiveBracketGames()
+        .then((res) => {
+          if (active) setLiveGames(res.liveGames || []);
+        })
+        .catch(() => {});
+    };
+    loadLive();
+    const timer = window.setInterval(loadLive, 45_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [mode, bracket, settings.hasApiKey]);
+
   // Real-time SSE updates from LCU connector
   useEffect(() => {
     const es = new EventSource('/api/events');
@@ -140,6 +202,22 @@ export function App() {
       try {
         const data = JSON.parse((ev as MessageEvent).data) as LcuStatus;
         setLcuStatus(data);
+      } catch {
+        // ignore parse errors
+      }
+    });
+    es.addEventListener('api_key_status', (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as { status: ApiKeyHealthStatus };
+        if (data?.status) setApiKeyStatus(data.status);
+      } catch {
+        // ignore parse errors
+      }
+    });
+    es.addEventListener('champ_select_updated', (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as ChampSelectState;
+        setChampSelect(data);
       } catch {
         // ignore parse errors
       }
@@ -191,6 +269,34 @@ export function App() {
       />
 
       <main className="mx-auto max-w-[1600px] space-y-5 px-4 pt-5">
+        {/* Expired / Invalid Riot API Key Warning */}
+        {settings.hasApiKey && apiKeyStatus === 'expired' && mode !== 'demo' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E84057]/60 bg-[#E84057]/15 px-4 py-2.5 text-xs text-[#F0E6D2]">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-[#E84057]" />
+              <span>{t('apiKeyExpiredWarning')}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="https://developer.riotgames.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-md border border-[#E84057]/60 bg-[#091428] px-3 py-1 text-xs font-bold text-[#F0E6D2] hover:bg-[#E84057]/25"
+              >
+                {t('openRiotPortal')}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="rounded-md bg-[#E84057] px-3 py-1 text-xs font-bold text-white hover:bg-[#F0E6D2] hover:text-[#091428]"
+              >
+                {t('enterNewKey')}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Missing API Key Warning (shown for live/manual modes) */}
         {!settings.hasApiKey && mode !== 'demo' && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F39C12]/50 bg-[#F39C12]/10 px-4 py-2.5 text-xs text-[#F0E6D2]">
@@ -245,6 +351,8 @@ export function App() {
               bracket={bracket}
               selectedTeamId={selectedTeam?.teamId || null}
               onSelectTeam={handleSelectTeam}
+              liveGames={liveGames}
+              ddragonVersion={ddragonVersion}
             />
             {selectedTeam && (
               <TeamDashboard
@@ -255,6 +363,8 @@ export function App() {
                 region={bracket.region || settings.defaultRegion}
                 ddragonVersion={ddragonVersion}
                 allChampions={allChampions}
+                champSelect={champSelect}
+                hasDiscordWebhook={settings.hasDiscordWebhook}
                 onRefresh={() => loadTeamScouting(selectedTeam, bracket, true)}
               />
             )}
@@ -289,6 +399,14 @@ export function App() {
                 {t('goManualBtn')}
               </button>
             </div>
+
+            <div className="mt-6 text-left">
+              <ClashCalendarCard
+                tournaments={tournaments}
+                hasApiKey={settings.hasApiKey}
+                loading={loadingTournaments}
+              />
+            </div>
           </div>
         )}
       </main>
@@ -299,7 +417,10 @@ export function App() {
             settings={settings}
             isDesktop={isDesktop}
             onClose={() => setShowSettings(false)}
-            onSaved={(next) => setSettings(next)}
+            onSaved={(next) => {
+              setSettings(next);
+              if (next.hasApiKey) setApiKeyStatus('ok');
+            }}
           />
         </Suspense>
       )}

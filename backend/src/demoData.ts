@@ -1,3 +1,4 @@
+import { buildSelfScoutTargets } from './teamAnalysis';
 import {
   BanSuggestion,
   BracketState,
@@ -9,7 +10,9 @@ import {
   MatchTeamSummary,
   PlayerScoutingData,
   RecentChampionStat,
+  TeamEarlyTendencies,
   TeamScoutingResult,
+  TeamSynergyPair,
   WarnBadge,
 } from './types';
 
@@ -796,6 +799,45 @@ export function getDemoTeamScouting(
   }
 
   banSuggestions.sort((a, b) => b.score - a.score);
+  const topBans = banSuggestions.slice(0, 6);
+
+  const mid = players.find((p) => p.position === 'MIDDLE');
+  const jgl = players.find((p) => p.position === 'JUNGLE');
+  if (jgl && !jgl.badges.some((b) => b.type === 'JGL_PATH_BOT')) {
+    jgl.badges.push({
+      type: 'JGL_PATH_BOT',
+      detail: 'Starts Bot-Side in 80% of analyzed games',
+    });
+  }
+
+  const synergyPairs: TeamSynergyPair[] =
+    mid && jgl
+      ? [
+          {
+            playerA: `${jgl.gameName}#${jgl.tagLine}`,
+            playerB: `${mid.gameName}#${mid.tagLine}`,
+            roleA: 'JUNGLE',
+            roleB: 'MIDDLE',
+            sharedGames: 7,
+            sharedWins: 5,
+            winrate: 71,
+            clashGames: 3,
+          },
+        ]
+      : [];
+
+  const earlyTendencies: TeamEarlyTendencies = {
+    analyzedMatches: 5,
+    jungleStartTopPct: 20,
+    jungleStartBotPct: 80,
+    invadeRatePct: 40,
+    preferredGankLane: 'TOP',
+    preferredGankSharePct: 60,
+  };
+
+  const selfScoutTargets = found.isOwnTeam
+    ? buildSelfScoutTargets(players, topBans)
+    : undefined;
 
   return {
     teamId: found.teamId,
@@ -803,7 +845,10 @@ export function getDemoTeamScouting(
     shortName: teamOverride?.shortName || found.shortName,
     region: 'euw1',
     players,
-    banSuggestions: banSuggestions.slice(0, 6),
+    banSuggestions: topBans,
+    selfScoutTargets,
+    synergyPairs,
+    earlyTendencies,
     fetchedAt: Date.now(),
   };
 }

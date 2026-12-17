@@ -209,4 +209,56 @@ describe('Backend HTTP API integration tests', () => {
     const html = await spaRes.text();
     assert.ok(html.includes('ClashScout'));
   });
+
+  it('GET /api/health reports apiKeyStatus and new endpoints handle unconfigured states cleanly', async () => {
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.apiKeyStatus, 'missing');
+
+    const badWebhookPut = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ discordWebhookUrl: 'http://evil.example.com/hook' }),
+    });
+    assert.equal(badWebhookPut.status, 400);
+
+    const okWebhookPut = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        discordWebhookUrl: 'https://discord.com/api/webhooks/123456789/secret-token-value',
+      }),
+    });
+    assert.equal(okWebhookPut.status, 200);
+    const updatedSettings = await okWebhookPut.json();
+    assert.equal(updatedSettings.hasDiscordWebhook, true);
+    assert.ok(!updatedSettings.discordWebhookMasked.includes('secret-token-value'));
+
+    await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ discordWebhookUrl: '' }),
+    });
+
+    const postNoWebhook = await fetch(`${baseUrl}/api/discord/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ team: { teamId: 't1', name: 'Test', shortName: 'TST', iconId: 1, tier: 1, isOwnTeam: false, isNextOpponent: false, members: [] } }),
+    });
+    assert.equal(postNoWebhook.status, 400);
+
+    const tournamentsRes = await fetch(`${baseUrl}/api/clash/tournaments`);
+    assert.equal(tournamentsRes.status, 200);
+    assert.deepEqual(await tournamentsRes.json(), { tournaments: [], hasApiKey: false });
+
+    const liveGamesRes = await fetch(`${baseUrl}/api/bracket/live-games`);
+    assert.equal(liveGamesRes.status, 200);
+    assert.deepEqual(await liveGamesRes.json(), { liveGames: [] });
+
+    const csRes = await fetch(`${baseUrl}/api/lcu/champ-select`);
+    assert.equal(csRes.status, 200);
+    const cs = await csRes.json();
+    assert.equal(cs.active, false);
+  });
 });

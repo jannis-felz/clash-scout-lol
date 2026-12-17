@@ -1,5 +1,7 @@
+import { RawSpectatorGame } from './clashLiveTracker';
 import { getEffectiveApiKey } from './db';
-import { PlatformRegion } from './types';
+import { RawRiotTimelineDto } from './timelineAnalyzer';
+import { ApiKeyHealthStatus, ClashTournamentInfo, PlatformRegion } from './types';
 
 export type RegionalRouting = 'europe' | 'americas' | 'asia' | 'sea';
 
@@ -80,6 +82,46 @@ class RiotRateLimiter {
 
 const limiter = new RiotRateLimiter();
 
+let apiKeyHealthStatus: ApiKeyHealthStatus = 'ok';
+let apiKeyErrorMessage: string | undefined;
+let apiKeyStatusListener: ((status: { status: ApiKeyHealthStatus; errorMessage?: string }) => void) | null =
+  null;
+
+export function setApiKeyStatusListener(
+  listener: ((status: { status: ApiKeyHealthStatus; errorMessage?: string }) => void) | null
+): void {
+  apiKeyStatusListener = listener;
+}
+
+export function getApiKeyHealth(): { status: ApiKeyHealthStatus; errorMessage?: string } {
+  const { key } = getEffectiveApiKey();
+  if (!key) {
+    return { status: 'missing' };
+  }
+  return {
+    status: apiKeyHealthStatus,
+    errorMessage: apiKeyErrorMessage,
+  };
+}
+
+export function markApiKeyStatusReset(): void {
+  const changed = apiKeyHealthStatus !== 'ok' || apiKeyErrorMessage !== undefined;
+  apiKeyHealthStatus = 'ok';
+  apiKeyErrorMessage = undefined;
+  if (changed) {
+    apiKeyStatusListener?.(getApiKeyHealth());
+  }
+}
+
+function markApiKeyExpired(message: string): void {
+  const changed = apiKeyHealthStatus !== 'expired' || apiKeyErrorMessage !== message;
+  apiKeyHealthStatus = 'expired';
+  apiKeyErrorMessage = message;
+  if (changed) {
+    apiKeyStatusListener?.(getApiKeyHealth());
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -108,9 +150,16 @@ async function riotFetch<T>(url: string, overrideKey?: string): Promise<T> {
 
     if (!resp.ok) {
       const text = await resp.text().catch(() => '');
-      throw new RiotApiError(resp.status, text || `Riot API HTTP ${resp.status}`);
+      const msg = text || `Riot API HTTP ${resp.status}`;
+      if (!overrideKey && (resp.status === 401 || resp.status === 403)) {
+        markApiKeyExpired(msg);
+      }
+      throw new RiotApiError(resp.status, msg);
     }
 
+    if (!overrideKey) {
+      markApiKeyStatusReset();
+    }
     return (await resp.json()) as T;
   }
 
@@ -347,6 +396,42 @@ export async function getMatchById(
   );
 }
 
+export async function getMatchTimelineById(
+  region: PlatformRegion,
+  matchId: string
+): Promise<RawRiotTimelineDto> {
+  const routing = getRegionalRouting(region);
+  return riotFetch<RawRiotTimelineDto>(
+    `https://${routing}.api.riotgames.com/lol/match/v5/matches/${encodeURIComponent(matchId)}/timeline`
+  );
+}
+
+export async function getClashTournaments(
+  region: PlatformRegion
+): Promise<ClashTournamentInfo[]> {
+  return riotFetch<ClashTournamentInfo[]>(
+    `https://${region}.api.riotgames.com/lol/clash/v1/tournaments`
+  );
+}
+
+export async function getActiveGameByPuuid(
+  region: PlatformRegion,
+  puuid: string
+): Promise<RawSpectatorGame | null> {
+  try {
+    return await riotFetch<RawSpectatorGame>(
+      `https://${region}.api.riotgames.com/lol/spectator/v5/active-games/by-summoner/${encodeURIComponent(
+        puuid
+      )}`
+    );
+  } catch (err) {
+    if (err instanceof RiotApiError && err.status === 404) {
+      return null;
+    }
+    throw err;
+  }
+}
+
 export async function testApiKey(
   apiKey: string,
   region: PlatformRegion
@@ -359,6 +444,7 @@ export async function testApiKey(
       `https://${region}.api.riotgames.com/lol/clash/v1/tournaments`,
       apiKey.trim()
     );
+    markApiKeyStatusReset();
     return { valid: true, status: 200, message: 'Riot API key is valid' };
   } catch (err) {
     if (err instanceof RiotApiError) {

@@ -3,11 +3,15 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Compass,
   Copy,
+  Crosshair,
   ExternalLink,
   Flame,
   Sparkles,
+  Swords,
   Target,
+  Users,
 } from 'lucide-react';
 import React, { useState } from 'react';
 import {
@@ -32,6 +36,7 @@ interface PlayerCardProps {
   queueFilter: 'all' | 'ranked' | 'clash';
   note: string;
   expandedMatchId: string | null;
+  duoPartners?: string[];
   onToggleMatch: (match: ClashMatchDetail, playerLabel: string) => void;
   onChangeNote: (note: string) => void;
   onAddBan: (championName: string, championKey: string, targetPlayer: string) => void;
@@ -79,6 +84,7 @@ export const PlayerCard: React.FC<PlayerCardProps> = React.memo(({
   queueFilter,
   note,
   expandedMatchId,
+  duoPartners,
   onToggleMatch,
   onChangeNote,
   onAddBan,
@@ -117,6 +123,22 @@ export const PlayerCard: React.FC<PlayerCardProps> = React.memo(({
       label = t('badgeClashPick');
       cls = 'border-[#0AC8B9]/50 bg-[#0AC8B9]/15 text-[#0AC8B9]';
       icon = <Sparkles className="h-3 w-3" />;
+    } else if (b.type === 'EARLY_INVADE') {
+      label = t('badgeEarlyInvade');
+      cls = 'border-[#E84057]/50 bg-[#E84057]/15 text-[#E84057]';
+      icon = <Swords className="h-3 w-3" />;
+    } else if (b.type === 'JGL_PATH_TOP') {
+      label = t('badgeJglPathTop');
+      cls = 'border-[#60A5FA]/50 bg-[#60A5FA]/15 text-[#60A5FA]';
+      icon = <Compass className="h-3 w-3" />;
+    } else if (b.type === 'JGL_PATH_BOT') {
+      label = t('badgeJglPathBot');
+      cls = 'border-[#2ECC71]/50 bg-[#2ECC71]/15 text-[#2ECC71]';
+      icon = <Compass className="h-3 w-3" />;
+    } else if (b.type === 'CAMPS_LANE') {
+      label = t('badgeCampsLane');
+      cls = 'border-[#F39C12]/50 bg-[#F39C12]/15 text-[#F39C12]';
+      icon = <Crosshair className="h-3 w-3" />;
     }
 
     return (
@@ -144,6 +166,15 @@ export const PlayerCard: React.FC<PlayerCardProps> = React.memo(({
               {player.role === 'CAPTAIN' && (
                 <span className="rounded bg-[#0AC8B9]/15 px-1.5 py-0.5 text-[9px] font-bold text-[#0AC8B9]">
                   CPT
+                </span>
+              )}
+              {duoPartners && duoPartners.length > 0 && (
+                <span
+                  title={duoPartners.join(', ')}
+                  className="inline-flex items-center gap-1 rounded border border-[#60A5FA]/40 bg-[#60A5FA]/10 px-1.5 py-0.5 text-[9px] font-bold text-[#60A5FA]"
+                >
+                  <Users className="h-2.5 w-2.5" />
+                  {t('badgeDuo')}
                 </span>
               )}
             </div>

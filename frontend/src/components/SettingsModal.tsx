@@ -34,6 +34,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { t } = useI18n();
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
+  const [discordWebhook, setDiscordWebhook] = useState('');
+  const [showWebhook, setShowWebhook] = useState(false);
+  const [clearWebhook, setClearWebhook] = useState(false);
   const [region, setRegion] = useState<PlatformRegion>(settings.defaultRegion);
   const [cacheTtl, setCacheTtl] = useState<number>(settings.cacheTtlMinutes);
   const [saving, setSaving] = useState(false);
@@ -48,12 +51,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         riotApiKey?: string;
         defaultRegion: PlatformRegion;
         cacheTtlMinutes: number;
+        discordWebhookUrl?: string;
       } = {
         defaultRegion: region,
         cacheTtlMinutes: cacheTtl,
       };
       if (apiKey.trim() !== '') {
         payload.riotApiKey = apiKey.trim();
+      }
+      if (clearWebhook) {
+        payload.discordWebhookUrl = '';
+      } else if (discordWebhook.trim() !== '') {
+        payload.discordWebhookUrl = discordWebhook.trim();
       }
       const next = await updateSettingsApi(payload);
       onSaved(next);
@@ -161,6 +170,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span>{testResult.message}</span>
               </div>
             )}
+          </div>
+
+          {/* Discord Webhook URL */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-[#C8AA6E]">
+                {t('discordWebhookLabel')}
+              </label>
+              <span className="text-[11px] text-[#A09B8C]">
+                {settings.hasDiscordWebhook && !clearWebhook
+                  ? `${t('discordWebhookConfigured')} (${settings.discordWebhookMasked})`
+                  : t('discordWebhookNotSet')}
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <input
+                  type={showWebhook ? 'text' : 'password'}
+                  value={discordWebhook}
+                  onChange={(e) => {
+                    setDiscordWebhook(e.target.value);
+                    if (clearWebhook) setClearWebhook(false);
+                  }}
+                  placeholder={
+                    settings.hasDiscordWebhook && !clearWebhook
+                      ? settings.discordWebhookMasked
+                      : t('discordWebhookPlaceholder')
+                  }
+                  className="w-full rounded-lg border border-[#1E3554] bg-[#091428] py-2 pl-3 pr-9 font-mono text-xs text-[#F0E6D2] placeholder-[#5B5A56] focus:border-[#C8AA6E] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowWebhook((s) => !s)}
+                  className="absolute right-2.5 top-2 text-[#A09B8C] hover:text-[#F0E6D2]"
+                >
+                  {showWebhook ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              {settings.hasDiscordWebhook && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClearWebhook((c) => !c);
+                    setDiscordWebhook('');
+                  }}
+                  title={t('clearCacheBtn')}
+                  className={`rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                    clearWebhook
+                      ? 'border-[#E84057] bg-[#E84057]/20 text-[#E84057]'
+                      : 'border-[#1E3554] bg-[#091428] text-[#A09B8C] hover:border-[#E84057]/50 hover:text-[#E84057]'
+                  }`}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-[#A09B8C]">{t('discordWebhookHint')}</p>
           </div>
 
           {/* Region & Cache */}

@@ -129,6 +129,70 @@ export const en = {
   desktopModeTrayHint:
     'Closing this window minimizes ClashScout to the Windows System Tray. Use the tray icon to quit completely.',
   closeBtn: 'Close',
+
+  // Ticket 01: API Key Expiry Banner
+  apiKeyExpiredWarning:
+    'Your Riot API key appears expired or invalid (401/403). Live scouting is paused until you refresh it.',
+  openRiotPortal: 'Open Riot Portal',
+  enterNewKey: 'Enter New Key',
+
+  // Ticket 02: Discord Webhook
+  discordWebhookLabel: 'Discord Webhook URL (1-Click Post)',
+  discordWebhookHint:
+    'Optional channel webhook URL (stored locally). Sends scouting reports & ban plans directly to Discord.',
+  discordWebhookPlaceholder: 'https://discord.com/api/webhooks/...',
+  discordWebhookConfigured: 'Webhook configured',
+  discordWebhookNotSet: 'No webhook set',
+  postDiscordBtn: 'Post to Discord',
+  postingDiscord: 'Posting...',
+  postedDiscordToast: 'Posted!',
+  discordPostError: 'Discord post failed',
+  configureWebhookHint: 'Set Discord Webhook in Settings first',
+
+  // Ticket 03: Self-Scouting
+  selfScoutTitle: 'Self-Scout: Expected Enemy Bans Against You',
+  selfScoutSubtitle: 'Most likely target bans based on your team profile & suggested backup picks',
+  selfScoutBackupsLabel: 'Backups',
+  selfScoutNoThreats: 'No standout target bans detected for your roster.',
+
+  // Ticket 04: Premade & Synergy Detection
+  synergyTitle: 'Premade Synergies',
+  synergySharedGames: 'shared',
+  badgeDuo: 'DUO',
+
+  // Ticket 05: Clash Calendar
+  clashCalendarTitle: 'Upcoming Clash Tournaments',
+  clashCalendarEmpty: 'No upcoming Clash tournaments scheduled right now.',
+  clashCalendarNoKey: 'Add a Riot API key in Settings to view upcoming Clash tournament dates.',
+  clashLockInLabel: 'Lock-in',
+  clashStartLabel: 'Start',
+  clashCancelled: 'Cancelled',
+  clashLockInOpen: 'Lock-in Open',
+  clashStartsIn: 'Starts in',
+
+  // Ticket 06: Bracket Live Game Tracker
+  liveMatchBadge: 'LIVE',
+  liveMatchPicksTitle: 'Live Picks',
+  liveMatchBansTitle: 'Bans',
+  liveMatchMinutes: 'min',
+
+  // Ticket 07: Live Champ Select Ban Tracker
+  champSelectLiveLabel: 'Live Champ Select',
+  champSelectBannedTag: 'BANNED',
+  champSelectPhasePlanning: 'Planning',
+  champSelectPhaseBanPick: 'Ban / Pick',
+  champSelectPhaseFinal: 'Finalization',
+
+  // Ticket 09: Timeline Early Tendencies
+  badgeEarlyInvade: 'Lvl 1 Invade',
+  badgeJglPathTop: 'Top Start',
+  badgeJglPathBot: 'Bot Start',
+  badgeCampsLane: 'Gank Focus',
+  earlyTendenciesTitle: 'Early-Game Tendencies',
+  earlyJglStartTop: 'Top-Side Start',
+  earlyJglStartBot: 'Bot-Side Start',
+  earlyInvadeRate: 'Lvl 1 Invades',
+  earlyGankFocus: 'Gank Focus',
 };
 
 export type TranslationKeys = keyof typeof en;

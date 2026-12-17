@@ -1,10 +1,11 @@
-import { Check, Copy, ExternalLink, Loader2, RefreshCw, Shield, Swords } from 'lucide-react';
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Compass, Copy, ExternalLink, Loader2, RefreshCw, Send, Shield, Swords } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildOpGgMultiUrl,
   buildUGgMultiUrl,
   fetchTeamDraft,
   formatDiscordExport,
+  postDiscordWebhookApi,
   saveTeamDraftApi,
 } from '../api';
 import { useI18n } from '../i18n';
@@ -12,6 +13,7 @@ import {
   BanPlanEntry,
   BracketTeam,
   ChampionMeta,
+  ChampSelectState,
   ClashMatchDetail,
   PlatformRegion,
   TeamDraftState,
@@ -19,6 +21,8 @@ import {
 } from '../types';
 import { BanPlanner } from './BanPlanner';
 import { PlayerCard } from './PlayerCard';
+import { SelfScoutPanel } from './SelfScoutPanel';
+import { SynergyBar } from './SynergyBar';
 
 const ClashMatchDetails = lazy(() =>
   import('./ClashMatchDetails').then((m) => ({ default: m.ClashMatchDetails }))
@@ -32,6 +36,8 @@ interface TeamDashboardProps {
   region: PlatformRegion;
   ddragonVersion: string;
   allChampions: ChampionMeta[];
+  champSelect?: ChampSelectState | null;
+  hasDiscordWebhook?: boolean;
   onRefresh: () => void;
 }
 
@@ -43,6 +49,8 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
   region,
   ddragonVersion,
   allChampions,
+  champSelect,
+  hasDiscordWebhook = false,
   onRefresh,
 }) => {
   const { lang, t } = useI18n();
@@ -59,6 +67,8 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
     updatedAt: 0,
   });
   const [copiedDiscord, setCopiedDiscord] = useState(false);
+  const [postingDiscord, setPostingDiscord] = useState(false);
+  const [discordPostState, setDiscordPostState] = useState<'idle' | 'sent' | 'error'>('idle');
   const saveTimerRef = useRef<number | null>(null);
   const detailsRef = useRef<HTMLDivElement | null>(null);
 
@@ -180,6 +190,42 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
     setTimeout(() => setCopiedDiscord(false), 1800);
   };
 
+  const handlePostDiscord = async () => {
+    if (!hasDiscordWebhook || postingDiscord) return;
+    setPostingDiscord(true);
+    setDiscordPostState('idle');
+    try {
+      await postDiscordWebhookApi({
+        team,
+        scouting,
+        draft,
+        region,
+        lang,
+      });
+      setDiscordPostState('sent');
+      setTimeout(() => setDiscordPostState('idle'), 2200);
+    } catch {
+      setDiscordPostState('error');
+      setTimeout(() => setDiscordPostState('idle'), 2500);
+    } finally {
+      setPostingDiscord(false);
+    }
+  };
+
+  const duoPartnersByPlayer = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const pair of scouting?.synergyPairs || []) {
+      const aList = map.get(pair.playerA) || [];
+      aList.push(`${pair.playerB} (${pair.sharedGames}G, ${pair.winrate}%)`);
+      map.set(pair.playerA, aList);
+
+      const bList = map.get(pair.playerB) || [];
+      bList.push(`${pair.playerA} (${pair.sharedGames}G, ${pair.winrate}%)`);
+      map.set(pair.playerB, bList);
+    }
+    return map;
+  }, [scouting?.synergyPairs]);
+
   const playersToRender =
     scouting?.players ||
     team.members.map((m) => ({
@@ -291,19 +337,59 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
                 </>
               )}
             </button>
+            <button
+              type="button"
+              onClick={handlePostDiscord}
+              disabled={!hasDiscordWebhook || postingDiscord}
+              title={!hasDiscordWebhook ? t('configureWebhookHint') : undefined}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                discordPostState === 'error'
+                  ? 'border-[#E84057] bg-[#E84057]/20 text-[#E84057]'
+                  : discordPostState === 'sent'
+                  ? 'border-[#2ECC71] bg-[#2ECC71]/20 text-[#2ECC71]'
+                  : 'border-[#5865F2]/60 bg-[#5865F2]/20 text-[#C7D2FE] hover:bg-[#5865F2]/35'
+              } disabled:cursor-not-allowed disabled:opacity-45`}
+            >
+              {postingDiscord ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {t('postingDiscord')}
+                </>
+              ) : discordPostState === 'sent' ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  {t('postedDiscordToast')}
+                </>
+              ) : discordPostState === 'error' ? (
+                t('discordPostError')
+              ) : (
+                <>
+                  <Send className="h-3.5 w-3.5" />
+                  {t('postDiscordBtn')}
+                </>
+              )}
+            </button>
           </div>
         </div>
 
-        {/* Ban Planner + Team Note */}
+        {/* Ban Planner or Self-Scout + Team Note */}
         <div className="mt-4 grid grid-cols-1 gap-3 xl:grid-cols-3">
           <div className="xl:col-span-2">
-            <BanPlanner
-              bans={draft.bans}
-              suggestions={scouting?.banSuggestions || []}
-              allChampions={allChampions}
-              ddragonVersion={ddragonVersion}
-              onChangeBans={handleChangeBans}
-            />
+            {team.isOwnTeam && scouting?.selfScoutTargets ? (
+              <SelfScoutPanel
+                targets={scouting.selfScoutTargets}
+                ddragonVersion={ddragonVersion}
+              />
+            ) : (
+              <BanPlanner
+                bans={draft.bans}
+                suggestions={scouting?.banSuggestions || []}
+                allChampions={allChampions}
+                ddragonVersion={ddragonVersion}
+                champSelect={champSelect}
+                onChangeBans={handleChangeBans}
+              />
+            )}
           </div>
           <div className="flex flex-col rounded-xl border border-[#1E3554] bg-[#0A1428]/90 p-3.5">
             <label className="mb-1.5 text-xs font-bold uppercase tracking-wider text-[#C8AA6E]">
@@ -318,6 +404,38 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
             />
           </div>
         </div>
+
+        {/* Premade Synergies & Early-Game Timeline Tendencies */}
+        {(Boolean(scouting?.synergyPairs?.length) ||
+          (scouting?.earlyTendencies && scouting.earlyTendencies.analyzedMatches > 0)) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {scouting?.synergyPairs && scouting.synergyPairs.length > 0 && (
+              <SynergyBar synergyPairs={scouting.synergyPairs} />
+            )}
+            {scouting?.earlyTendencies && scouting.earlyTendencies.analyzedMatches > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#1E3554] bg-[#091428]/80 px-2.5 py-1.5 text-[11px] text-[#CDFAFA]">
+                <span className="inline-flex items-center gap-1 font-bold text-[#C8AA6E]">
+                  <Compass className="h-3.5 w-3.5" />
+                  {t('earlyTendenciesTitle')}:
+                </span>
+                <span className="rounded bg-[#0A1428] px-1.5 py-0.5">
+                  {scouting.earlyTendencies.jungleStartTopPct >= scouting.earlyTendencies.jungleStartBotPct
+                    ? `${t('earlyJglStartTop')} ${scouting.earlyTendencies.jungleStartTopPct}%`
+                    : `${t('earlyJglStartBot')} ${scouting.earlyTendencies.jungleStartBotPct}%`}
+                </span>
+                <span className="rounded bg-[#0A1428] px-1.5 py-0.5">
+                  {t('earlyInvadeRate')}: {scouting.earlyTendencies.invadeRatePct}%
+                </span>
+                {scouting.earlyTendencies.preferredGankLane && (
+                  <span className="rounded bg-[#0A1428] px-1.5 py-0.5 text-[#0AC8B9]">
+                    {t('earlyGankFocus')}: {scouting.earlyTendencies.preferredGankLane} (
+                    {scouting.earlyTendencies.preferredGankSharePct}%)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Queue Filter + Loading/Error Banner */}
@@ -377,6 +495,7 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
               onToggleMatch={handleToggleMatch}
               onChangeNote={(val) => handlePlayerNoteChange(id, val)}
               onAddBan={handleAddBan}
+              duoPartners={duoPartnersByPlayer.get(id)}
             />
           );
         })}
