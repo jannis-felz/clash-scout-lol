@@ -209,7 +209,7 @@ describe('Auth, Discord webhook & timeline cache tests', () => {
     assert.equal(db.getCachedTimeline(matchId), null);
 
     const summary = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       matchId,
       frameInterval: 60000,
       participants: [{ participantId: 1, puuid: 'puuid-1' }],

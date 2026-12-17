@@ -129,6 +129,14 @@ export interface ClashMatchDetail {
   maxDamage: number;
 }
 
+export type ObjectiveFocus = 'GRUBS_HERALD' | 'DRAGON' | 'BALANCED';
+
+export interface PlayerLaningStats {
+  gamesAnalyzed: number;
+  avgGd15: number;
+  avgCsd15: number;
+}
+
 export interface PlayerScoutingData {
   schemaVersion?: number;
   gameName: string;
@@ -154,6 +162,7 @@ export interface PlayerScoutingData {
     clash: number;
   };
   badges: WarnBadge[];
+  laningStats?: PlayerLaningStats;
   recentMatchIds?: string[];
   error?: string;
   fetchedAt: number;
@@ -250,6 +259,9 @@ export interface TeamEarlyTendencies {
   invadeRatePct: number;
   preferredGankLane: ClashPosition | null;
   preferredGankSharePct: number;
+  avgVoidgrubs?: number;
+  avgEarlyDragons?: number;
+  objectiveFocus?: ObjectiveFocus;
 }
 
 export interface TeamScoutingResult {
@@ -357,4 +369,21 @@ export interface ChampSelectState {
   myTeamPicks: ChampSelectSlot[];
   theirTeamPicks: ChampSelectSlot[];
   updatedAt: number;
+}
+
+export interface LiveDraftPickedEnemy {
+  championId: number;
+  championName: string;
+  championKey: string;
+  completed: boolean;
+  matchedPlayers: string[];
+  isComfortPick: boolean;
+  isFlexWarning: boolean;
+  detail: string;
+}
+
+export interface LiveDraftInsights {
+  remainingRoles: ClashPosition[];
+  pickedEnemyChampions: LiveDraftPickedEnemy[];
+  phase2BanRecommendations: BanSuggestion[];
 }

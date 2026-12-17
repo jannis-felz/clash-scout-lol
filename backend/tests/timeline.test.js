@@ -97,7 +97,7 @@ describe('Timeline analyzer', () => {
 
     const cached = parseTimelineDtoToCached('EUW1_999', dto);
 
-    assert.equal(cached.schemaVersion, 1);
+    assert.equal(cached.schemaVersion, 2);
     assert.equal(cached.matchId, 'EUW1_999');
     assert.equal(cached.frameInterval, 60000);
     assert.equal(cached.participants.length, 5);
@@ -132,7 +132,7 @@ describe('Timeline analyzer', () => {
 
     const timelines = [
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         matchId: 'M1',
         frameInterval: 60000,
         participants: [
@@ -161,7 +161,7 @@ describe('Timeline analyzer', () => {
         ],
       },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         matchId: 'M2',
         frameInterval: 60000,
         participants: [
@@ -216,7 +216,7 @@ describe('Timeline analyzer', () => {
 
     const timelines = [
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         matchId: 'M3',
         frameInterval: 60000,
         participants: [
@@ -240,7 +240,7 @@ describe('Timeline analyzer', () => {
         ],
       },
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         matchId: 'M4',
         frameInterval: 60000,
         participants: [
@@ -279,5 +279,61 @@ describe('Timeline analyzer', () => {
     assert.ok(jglBadges.includes('CAMPS_LANE'));
     assert.ok(!jglBadges.includes('EARLY_INVADE'));
     assert.ok(!jglBadges.includes('JGL_PATH_TOP'));
+  });
+
+  it('extracts min15Frame and earlyObjectives (Ticket 10) and skips short games (<15m)', () => {
+    const shortDto = {
+      metadata: { matchId: 'SHORT1', participants: ['p1', 'p6'] },
+      info: {
+        frameInterval: 60000,
+        frames: [
+          {
+            timestamp: 180000,
+            participantFrames: {
+              '1': { participantId: 1, totalGold: 1200, minionsKilled: 20, jungleMinionsKilled: 0 },
+              '6': { participantId: 6, totalGold: 1100, minionsKilled: 18, jungleMinionsKilled: 0 },
+            },
+            events: [],
+          },
+        ],
+      },
+    };
+    const shortCached = parseTimelineDtoToCached('SHORT1', shortDto);
+    assert.equal(shortCached.schemaVersion, 2);
+    assert.equal(shortCached.min15Frame, undefined);
+
+    const fullDto = {
+      metadata: { matchId: 'FULL1', participants: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'] },
+      info: {
+        frameInterval: 60000,
+        frames: [
+          {
+            timestamp: 900000,
+            participantFrames: {
+              '1': { participantId: 1, totalGold: 6200, minionsKilled: 130, jungleMinionsKilled: 5 },
+              '6': { participantId: 6, totalGold: 5400, minionsKilled: 115, jungleMinionsKilled: 0 },
+            },
+            events: [
+              { type: 'ELITE_MONSTER_KILL', timestamp: 420000, monsterType: 'HORDE', killerId: 2, killerTeamId: 100 },
+              { type: 'ELITE_MONSTER_KILL', timestamp: 430000, monsterType: 'HORDE', killerId: 2, killerTeamId: 100 },
+              { type: 'ELITE_MONSTER_KILL', timestamp: 860000, monsterType: 'RIFTHERALD', killerId: 2, killerTeamId: 100 },
+            ],
+          },
+        ],
+      },
+    };
+    const fullCached = parseTimelineDtoToCached('FULL1', fullDto);
+    assert.equal(fullCached.min15Frame[1].totalGold, 6200);
+    assert.equal(fullCached.min15Frame[1].cs, 135);
+    assert.equal(fullCached.earlyObjectives.length, 3);
+
+    const players = [makePlayer('p1', 'TOP'), makePlayer('p2', 'JUNGLE')];
+    const analysis = analyzeTeamTimelines(players, [shortCached, fullCached]);
+    assert.deepEqual(analysis.laningStatsByPuuid.p1, {
+      gamesAnalyzed: 1,
+      avgGd15: 800,
+      avgCsd15: 20,
+    });
+    assert.equal(analysis.earlyTendencies.objectiveFocus, 'GRUBS_HERALD');
   });
 });

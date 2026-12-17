@@ -244,6 +244,28 @@ export const PlayerCard: React.FC<PlayerCardProps> = React.memo(({
           </div>
         )}
 
+        {/* Laning @15 Stats (Ticket 10) */}
+        {player.laningStats && player.laningStats.gamesAnalyzed > 0 && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded border border-[#1E3554] bg-[#091428]/90 px-2 py-1 text-[10px] font-semibold">
+            <span
+              className={
+                player.laningStats.avgGd15 >= 0 ? 'text-[#2ECC71]' : 'text-[#E84057]'
+              }
+            >
+              {t('laningGd15')}: {player.laningStats.avgGd15 >= 0 ? '+' : ''}
+              {player.laningStats.avgGd15}
+            </span>
+            <span
+              className={
+                player.laningStats.avgCsd15 >= 0 ? 'text-[#2ECC71]' : 'text-[#E84057]'
+              }
+            >
+              {t('laningCsd15')}: {player.laningStats.avgCsd15 >= 0 ? '+' : ''}
+              {player.laningStats.avgCsd15}
+            </span>
+          </div>
+        )}
+
         {player.error && (
           <div className="mt-2 rounded border border-[#E84057]/40 bg-[#E84057]/10 px-2 py-1 text-[11px] text-[#E84057]">
             {player.error}

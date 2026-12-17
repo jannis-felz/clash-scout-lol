@@ -195,4 +195,23 @@ export const de: Record<TranslationKeys, string> = {
   earlyJglStartBot: 'Bot-Side-Start',
   earlyInvadeRate: 'Lvl-1-Invades',
   earlyGankFocus: 'Gank-Fokus',
+
+  // Ticket 08: Live Phase-2 Smart Bans & Flex Warnings
+  liveDraftTitle: 'Live-Draft-Assistent (Phase-2 Smart Bans)',
+  liveDraftRemainingRoles: 'Offene Gegner-Rollen',
+  liveDraftPhase2Bans: 'Phase-2-Ban-Empfehlungen',
+  liveDraftEnemyPicks: 'Gegner-Picks & Hovers',
+  liveDraftFlexWarn: 'FLEX',
+  liveDraftComfortWarn: 'COMFORT',
+  liveDraftNoPhase2Bans: 'Alle Top-Target-Bans sind bereits gebannt oder gepickt.',
+  liveDraftSimulateBtn: 'Draft simulieren',
+  liveDraftStopSimBtn: 'Sim beenden',
+  liveDraftSimBadge: 'SIMULIERT',
+
+  // Ticket 10: Timeline GD@15 & Objective Focus
+  laningGd15: 'GD@15',
+  laningCsd15: 'CSD@15',
+  objectiveFocusGrubs: 'Grubs-/Herald-Fokus',
+  objectiveFocusDragon: 'Drachen-Fokus',
+  objectiveFocusBalanced: 'Ausgeglichene Objectives',
 };

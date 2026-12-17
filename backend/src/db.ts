@@ -305,7 +305,7 @@ export function getCachedTimeline(matchId: string): CachedTimelineSummary | null
   const entry = store.timelineCache[matchId];
   if (!entry) return null;
   const parsed = entry.payload;
-  if (!parsed || parsed.schemaVersion !== 1 || !Array.isArray(parsed.earlyFrames)) {
+  if (!parsed || parsed.schemaVersion !== 2 || !Array.isArray(parsed.earlyFrames)) {
     return null;
   }
   return parsed;
