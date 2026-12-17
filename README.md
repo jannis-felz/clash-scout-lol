@@ -12,23 +12,27 @@ Standalone Windows desktop application (`ClashScout.exe`) with an embedded backg
 
 ---
 
-## Download (Windows)
+## Download & Install (Windows)
 
-- **1-Click Download (Latest Automated Build):** [ClashScout-win-x64.zip](https://github.com/jannis-felz/clash-scout-lol/releases/latest/download/ClashScout-win-x64.zip) — extract and double-click `ClashScout.exe`.
+- **1-Click Installer (Latest Automated Build):** [ClashScout-Setup.exe](https://github.com/jannis-felz/clash-scout-lol/releases/latest/download/ClashScout-Setup.exe) — no ZIP extraction and no admin rights required.
+  - Installs cleanly per-user into `%LOCALAPPDATA%\Programs\ClashScout`, creates Start Menu & Desktop shortcuts (searchable via **Windows Search**), and registers an uninstaller in **Windows Settings → Installed Apps**.
+  - **Automatic Updates:** ClashScout checks for new GitHub Releases in the background (or via **Check for Updates** in the System Tray) and updates automatically.
+  - **Autostart:** Optional **Start with Windows** toggle in the System Tray right-click menu (starts minimized to the tray).
+  - **SmartScreen note:** Because the installer is not code-signed, Windows Defender SmartScreen may show a warning on first run — click **More info** → **Run anyway** (*Weitere Informationen → Trotzdem ausführen*).
 
-## Build Standalone `ClashScout.exe` Locally (Windows)
+## Build Windows Installer Locally (Windows)
 
 1. Double-click **`build-desktop.bat`** (or run `./build-desktop.sh` in WSL).
-   - Uses local Node.js if installed, or automatically uses the `electronuserland/builder:wine` build image once to package the `.exe`.
-2. Start **`release\ClashScout.exe`** anywhere on Windows!
-   - No Docker, no terminal, no browser tab needed — just double-click `ClashScout.exe`.
+   - Uses local Node.js if installed, or automatically uses the `electronuserland/builder:wine` build image once to package the installer.
+2. Run **`release\ClashScout-Setup.exe`** to install ClashScout!
+   - No Docker, no terminal, no browser tab needed — launch **ClashScout** directly from the Windows Start Menu or Search Bar.
 
 ---
 
 ## Schnellstart (Deutsch)
 
-1. **`build-desktop.bat`** per Doppelklick ausführen (baut einmalig die eigenständige `release\ClashScout.exe`).
-2. Ab sofort nur noch **`ClashScout.exe`** starten:
-   - Öffnet sich als echte Windows-App (ohne Browser und ohne Docker-Container).
+1. Entweder direkt **`ClashScout-Setup.exe`** aus den [GitHub Releases](https://github.com/jannis-felz/clash-scout-lol/releases/latest) herunterladen und ausführen, oder **`build-desktop.bat`** per Doppelklick ausführen (baut lokal `release\ClashScout-Setup.exe`).
+2. Nach der Installation lässt sich **ClashScout** wie jede normale Windows-App über das **Startmenü** oder die **Windows-Suchleiste** starten:
+   - Läuft als echte Windows-App (ohne Browser und ohne Docker-Container) und aktualisiert sich automatisch über GitHub Releases.
    - Synchronisiert League of Legends & Clash automatisch im Hintergrundprozess.
-   - Beim Schließen des Fensters läuft die App im **Windows-System-Tray** weiter (Rechtsklick aufs Tray-Icon zum vollständigen Beenden).
+   - Beim Schließen des Fensters läuft die App im **Windows-System-Tray** weiter (Rechtsklick fürs Menü: **Start with Windows**, **Check for Updates**, **Quit ClashScout**).

@@ -5,7 +5,7 @@ set "SRC=%~dp0"
 if "%SRC:~-1%"=="\" set "SRC=%SRC:~0,-1%"
 
 echo ====================================================
-echo   Building Standalone ClashScout.exe (Desktop App)
+echo   Building ClashScout Windows Installer (ClashScout-Setup.exe)
 echo ====================================================
 echo [INFO] Source: %SRC%
 
@@ -22,7 +22,7 @@ if "%IS_UNC%"=="1" (
   robocopy "%SRC%\desktop" "!WORKDIR!\desktop" /MIR /XD node_modules dist app-backend app-public /NFL /NDL /NJH /NJS /NC /NS >nul
 )
 
-if exist "!WORKDIR!\release\ClashScout.exe" del /F /Q "!WORKDIR!\release\ClashScout.exe"
+if exist "!WORKDIR!\release\ClashScout-Setup.exe" del /F /Q "!WORKDIR!\release\ClashScout-Setup.exe"
 
 where node >nul 2>nul
 if %ERRORLEVEL%==0 (
@@ -46,22 +46,22 @@ docker run --rm -v "!WORKDIR!:/project" -v "!CACHE_DIR!\npm:/root/.npm" -v "!CAC
 if %ERRORLEVEL% neq 0 goto :error
 
 :copy_out
-if not exist "!WORKDIR!\release\ClashScout.exe" (
-  echo [ERROR] Expected output not found at !WORKDIR!\release\ClashScout.exe
+if not exist "!WORKDIR!\release\ClashScout-Setup.exe" (
+  echo [ERROR] Expected output not found at !WORKDIR!\release\ClashScout-Setup.exe
   goto :error
 )
 if "%IS_UNC%"=="1" (
   echo [INFO] Stopping running ClashScout.exe if active...
   taskkill /IM ClashScout.exe /F >nul 2>nul
   if not exist "%SRC%\release" mkdir "%SRC%\release"
-  copy /Y "!WORKDIR!\release\ClashScout.exe" "%SRC%\release\ClashScout.exe"
+  copy /Y "!WORKDIR!\release\ClashScout-Setup.exe" "%SRC%\release\ClashScout-Setup.exe"
   if !ERRORLEVEL! neq 0 goto :error
 )
 
 echo.
 echo ====================================================
-echo   SUCCESS! Standalone desktop app updated:
-dir "%SRC%\release\ClashScout.exe" | findstr /I "ClashScout.exe"
+echo   SUCCESS! Windows installer created:
+dir "%SRC%\release\ClashScout-Setup.exe" | findstr /I "ClashScout-Setup.exe"
 echo ====================================================
 pause
 exit /b 0

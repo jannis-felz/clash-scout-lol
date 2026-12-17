@@ -1,7 +1,13 @@
-name: Build & Release ClashScout (Windows)
+name: Test, Build & Release ClashScout (Windows)
 
 on:
   push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*.*.*'
+  pull_request:
     branches:
       - main
       - master
@@ -15,7 +21,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    name: Test (Backend, Frontend & Desktop)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Backend — install, build & unit/API tests
+        working-directory: backend
+        run: |
+          npm install
+          npm test
+
+      - name: Frontend — install, typecheck, build & i18n tests
+        working-directory: frontend
+        run: |
+          npm install
+          npm test
+
+      - name: Desktop — install, typecheck & packaging tests
+        working-directory: desktop
+        run: |
+          npm install
+          npm test
+
   build-windows:
+    needs: test
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     defaults:
       run:
@@ -40,44 +79,78 @@ jobs:
           restore-keys: |
             electron-win-
 
-      - name: Install desktop dependencies & build ClashScout.exe
-        working-directory: desktop
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Determine release version
+        id: version
         run: |
-          npm install
-          npm run dist:win
-
-      - name: Package ClashScout-win-x64.zip
-        run: |
-          if (-not (Test-Path "release/ClashScout.exe")) {
-            throw "Expected release/ClashScout.exe was not generated."
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $tag = $env:GITHUB_REF.Substring("refs/tags/".Length)
+            $ver = $tag.TrimStart("v")
+            $shouldTag = "false"
+          } else {
+            $pkg = Get-Content "desktop/package.json" -Raw | ConvertFrom-Json
+            $parts = $pkg.version.Split(".")
+            $ver = "$($parts[0]).$($parts[1]).$env:GITHUB_RUN_NUMBER"
+            $tag = "v$ver"
+            $shouldTag = "true"
           }
-          Compress-Archive -Path "release/ClashScout.exe" -DestinationPath "release/ClashScout-win-x64.zip" -Force
-          Get-Item "release/ClashScout-win-x64.zip" | Select-Object Name, Length
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "should_tag=$shouldTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release version: $ver (tag: $tag, create tag: $shouldTag)"
 
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ClashScout-win-x64
-          path: release/ClashScout-win-x64.zip
-          retention-days: 14
-
-      - name: Publish to GitHub Release (latest)
+      - name: Create version tag
+        if: steps.version.outputs.should_tag == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -f latest "$env:GITHUB_SHA"
-          git push -f origin refs/tags/latest
+          git tag -f "${{ steps.version.outputs.tag }}" "$env:GITHUB_SHA"
+          git push -f origin "refs/tags/${{ steps.version.outputs.tag }}"
 
-          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
-          $notes = "Automated Windows build from commit $shortSha. Extract ClashScout-win-x64.zip and run ClashScout.exe."
-          gh release view latest *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release edit latest --title "ClashScout Latest ($shortSha)" --notes "$notes"
-            gh release upload latest "release/ClashScout-win-x64.zip" --clobber
-          } else {
-            gh release create latest "release/ClashScout-win-x64.zip" --title "ClashScout Latest ($shortSha)" --notes "$notes"
+      - name: Install dependencies, build & publish NSIS installer
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm install
+          npm version "${{ steps.version.outputs.version }}" --no-git-tag-version --allow-same-version
+          npm run release:win
+
+      - name: Verify generated release artifacts
+        run: |
+          $required = @(
+            "release/ClashScout-Setup.exe",
+            "release/ClashScout-Setup.exe.blockmap",
+            "release/latest.yml"
+          )
+          foreach ($file in $required) {
+            if (-not (Test-Path $file)) {
+              throw "Expected $file was not generated."
+            }
           }
+          Get-Item $required | Select-Object Name, Length
+
+      - name: Update GitHub Release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $ver = "${{ steps.version.outputs.version }}"
+          $tag = "${{ steps.version.outputs.tag }}"
+          $notes = @(
+            "Automated Windows Installer build from commit $shortSha (v$ver)."
+            ""
+            "### Installation"
+            "- Download and run **ClashScout-Setup.exe** (no admin rights required, adds Start Menu & Windows Search entry, supports automatic updates)."
+            "- Because this build is unsigned, Windows SmartScreen may show a warning on first run: click **More info** -> **Run anyway** (**Weitere Informationen** -> **Trotzdem ausführen**)."
+          ) -join "`n"
+          gh release edit $tag --title "ClashScout v$ver" --notes $notes
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClashScout-Setup-win-x64
+          path: release/ClashScout-Setup.exe
+          retention-days: 14
