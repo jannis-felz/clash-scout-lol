@@ -7,6 +7,7 @@ import {
 } from './clashLiveTracker';
 import {
   clearPlayerAndMatchCache,
+  getCachedPlayer,
   getDiscordWebhookUrl,
   getEffectiveApiKey,
   getSettings,
@@ -177,7 +178,7 @@ export async function registerRoutes(
         clearInterval(keepAlive);
         sseClients.delete(reply);
       }
-    }, 20_000);
+    }, 60_000);
 
     request.raw.on('close', () => {
       clearInterval(keepAlive);
@@ -362,6 +363,8 @@ export async function registerRoutes(
         liveBracket,
         getActiveGameByPuuid,
         async (region, gameName, tagLine) => {
+          const cached = getCachedPlayer(region, gameName, tagLine, 60);
+          if (cached?.puuid) return cached.puuid;
           const acc = await getAccountByRiotId(region, gameName, tagLine).catch(() => null);
           return acc?.puuid || null;
         },

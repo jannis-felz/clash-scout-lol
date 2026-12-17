@@ -40,10 +40,15 @@ export const ClashCalendarCard: React.FC<ClashCalendarCardProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 30_000);
-    return () => clearInterval(timer);
+    const updateNow = () => {
+      if (!document.hidden) setNowMs(Date.now());
+    };
+    const timer = setInterval(updateNow, 30_000);
+    document.addEventListener('visibilitychange', updateNow);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', updateNow);
+    };
   }, []);
 
   const formatLocalDateTime = (ts: number): string => {

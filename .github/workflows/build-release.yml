@@ -34,23 +34,36 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Backend — install, build & unit/API tests
+      - name: Cache Linux node_modules (backend, frontend, desktop)
+        id: cache-test-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            backend/node_modules
+            frontend/node_modules
+            desktop/node_modules
+          key: linux-node-modules-v1-${{ hashFiles('backend/package.json', 'frontend/package.json', 'desktop/package.json') }}
+
+      - name: Install dependencies (on cache miss, skip Electron binary)
+        if: steps.cache-test-deps.outputs.cache-hit != 'true'
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm --prefix backend install --no-audit --no-fund --loglevel=error
+          npm --prefix frontend install --no-audit --no-fund --loglevel=error
+          npm --prefix desktop install --no-audit --no-fund --loglevel=error
+
+      - name: Backend — build & unit/API tests
         working-directory: backend
-        run: |
-          npm install
-          npm test
+        run: npm test
 
-      - name: Frontend — install, typecheck, build & i18n tests
+      - name: Frontend — typecheck, build & i18n tests
         working-directory: frontend
-        run: |
-          npm install
-          npm test
+        run: npm test
 
-      - name: Desktop — install, typecheck & packaging tests
+      - name: Desktop — typecheck & packaging tests
         working-directory: desktop
-        run: |
-          npm install
-          npm test
+        run: npm test
 
   build-windows:
     needs: test
@@ -68,6 +81,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Cache Windows node_modules (backend, frontend, desktop)
+        id: cache-win-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            backend/node_modules
+            frontend/node_modules
+            desktop/node_modules
+          key: win-node-modules-v1-${{ hashFiles('backend/package.json', 'frontend/package.json', 'desktop/package.json') }}
 
       - name: Cache Electron & electron-builder
         uses: actions/cache@v4
@@ -108,13 +131,19 @@ jobs:
           git tag -f "${{ steps.version.outputs.tag }}" "$env:GITHUB_SHA"
           git push -f origin "refs/tags/${{ steps.version.outputs.tag }}"
 
-      - name: Install dependencies, build & publish NSIS installer
+      - name: Install dependencies (on cache miss)
+        if: steps.cache-win-deps.outputs.cache-hit != 'true'
+        run: |
+          npm --prefix backend install --no-audit --no-fund --loglevel=error
+          npm --prefix frontend install --no-audit --no-fund --loglevel=error
+          npm --prefix desktop install --no-audit --no-fund --loglevel=error
+
+      - name: Build & publish NSIS installer
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npm install
           npm version "${{ steps.version.outputs.version }}" --no-git-tag-version --allow-same-version
           npm run release:win
 

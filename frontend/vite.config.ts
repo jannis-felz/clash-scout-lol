@@ -3,14 +3,20 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react()],
+  esbuild: {
+    legalComments: 'none',
+    drop: ['debugger'],
+  },
   build: {
     target: 'es2022',
     sourcemap: false,
     minify: 'esbuild',
+    cssCodeSplit: true,
     rollupOptions: {
       output: {
         manualChunks: {
-          vendor: ['react', 'react-dom', 'lucide-react'],
+          react: ['react', 'react-dom'],
+          icons: ['lucide-react'],
         },
       },
     },

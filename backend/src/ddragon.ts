@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+
 export interface ChampionMeta {
   id: number;
   key: string; // e.g. "MonkeyKing", "Aatrox"
@@ -58,11 +61,82 @@ let byNameLower = new Map<string, ChampionMeta>();
 let allChampions: ChampionMeta[] = [];
 let spellsById = new Map<number, SpellMeta>();
 let runesById = new Map<number, RuneMeta>();
+let cacheFilePath = '';
+let inFlightLoad: Promise<void> | null = null;
+
+interface PersistedDDragonCache {
+  version: string;
+  savedAt: number;
+  champions: ChampionMeta[];
+  spells: SpellMeta[];
+  runes: RuneMeta[];
+}
+
+function applyChampionList(list: ChampionMeta[]): void {
+  const nextById = new Map<number, ChampionMeta>();
+  const nextByName = new Map<string, ChampionMeta>();
+  for (const meta of list) {
+    nextById.set(meta.id, meta);
+    nextByName.set(meta.name.toLowerCase(), meta);
+    nextByName.set(meta.key.toLowerCase(), meta);
+  }
+  byId = nextById;
+  byNameLower = nextByName;
+  allChampions = list;
+}
+
+export function initDDragonCache(dataDir?: string): void {
+  if (!dataDir) return;
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    cacheFilePath = path.join(dataDir, 'ddragon-cache.json');
+    if (!fs.existsSync(cacheFilePath)) return;
+
+    const raw = fs.readFileSync(cacheFilePath, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<PersistedDDragonCache>;
+    if (
+      !parsed ||
+      typeof parsed.version !== 'string' ||
+      typeof parsed.savedAt !== 'number' ||
+      Date.now() - parsed.savedAt >= CACHE_MS ||
+      !Array.isArray(parsed.champions) ||
+      parsed.champions.length === 0
+    ) {
+      return;
+    }
+
+    cachedVersion = parsed.version;
+    applyChampionList(parsed.champions);
+    if (Array.isArray(parsed.spells)) {
+      const nextSpells = new Map<number, SpellMeta>();
+      for (const s of parsed.spells) nextSpells.set(s.id, s);
+      spellsById = nextSpells;
+    }
+    if (Array.isArray(parsed.runes)) {
+      const nextRunes = new Map<number, RuneMeta>();
+      for (const r of parsed.runes) nextRunes.set(r.id, r);
+      runesById = nextRunes;
+    }
+    lastLoadedAt = parsed.savedAt;
+  } catch {
+    // Ignore corrupt DDragon cache and fall back to network fetch
+  }
+}
 
 export async function ensureDDragonLoaded(): Promise<void> {
   if (allChampions.length > 0 && Date.now() - lastLoadedAt < CACHE_MS) {
     return;
   }
+  if (inFlightLoad) {
+    return inFlightLoad;
+  }
+  inFlightLoad = loadDDragonFromNetwork().finally(() => {
+    inFlightLoad = null;
+  });
+  return inFlightLoad;
+}
+
+async function loadDDragonFromNetwork(): Promise<void> {
   try {
     const verResp = await fetch('https://ddragon.leagueoflegends.com/api/versions.json', {
       signal: AbortSignal.timeout(6000),
@@ -90,8 +164,6 @@ export async function ensureDDragonLoaded(): Promise<void> {
       const json = (await champResp.json()) as {
         data: Record<string, { key: string; id: string; name: string }>;
       };
-      const nextById = new Map<number, ChampionMeta>();
-      const nextByName = new Map<string, ChampionMeta>();
       const list: ChampionMeta[] = [];
 
       for (const entry of Object.values(json.data || {})) {
@@ -102,16 +174,11 @@ export async function ensureDDragonLoaded(): Promise<void> {
           key: entry.id,
           name: entry.name,
         };
-        nextById.set(numId, meta);
-        nextByName.set(entry.name.toLowerCase(), meta);
-        nextByName.set(entry.id.toLowerCase(), meta);
         list.push(meta);
       }
 
       list.sort((a, b) => a.name.localeCompare(b.name));
-      byId = nextById;
-      byNameLower = nextByName;
-      allChampions = list;
+      applyChampionList(list);
     }
 
     if (spellResp && spellResp.ok) {
@@ -151,6 +218,18 @@ export async function ensureDDragonLoaded(): Promise<void> {
     }
 
     lastLoadedAt = Date.now();
+    if (cacheFilePath && allChampions.length > 0) {
+      const payload: PersistedDDragonCache = {
+        version: cachedVersion,
+        savedAt: lastLoadedAt,
+        champions: allChampions,
+        spells: Array.from(spellsById.values()),
+        runes: Array.from(runesById.values()),
+      };
+      void fs.promises
+        .writeFile(cacheFilePath, JSON.stringify(payload), 'utf-8')
+        .catch(() => {});
+    }
   } catch {
     // Keep existing or fallback gracefully when offline
   }

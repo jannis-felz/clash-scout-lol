@@ -1,5 +1,5 @@
 import { AlertCircle, ExternalLink, Gamepad2, RefreshCw, Search, ShieldAlert, Swords } from 'lucide-react';
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchBracket,
   fetchChampSelect,
@@ -74,13 +74,15 @@ export function App() {
   const [bracket, setBracket] = useState<BracketState | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<BracketTeam | null>(null);
   const [scoutingByTeam, setScoutingByTeam] = useState<Record<string, TeamScoutingResult>>({});
+  const scoutingByTeamRef = useRef(scoutingByTeam);
+  scoutingByTeamRef.current = scoutingByTeam;
   const [loadingTeamId, setLoadingTeamId] = useState<string | null>(null);
   const [scoutError, setScoutError] = useState<string | null>(null);
   const [regeneratingTest, setRegeneratingTest] = useState(false);
 
   const loadTeamScouting = useCallback(
     async (team: BracketTeam, activeBracket: BracketState, forceRefresh = false) => {
-      if (!forceRefresh && scoutingByTeam[team.teamId]) {
+      if (!forceRefresh && scoutingByTeamRef.current[team.teamId]) {
         return;
       }
       setLoadingTeamId(team.teamId);
@@ -94,7 +96,7 @@ export function App() {
         setLoadingTeamId(null);
       }
     },
-    [scoutingByTeam]
+    []
   );
 
   const applyBracket = useCallback(
@@ -179,7 +181,7 @@ export function App() {
     };
   }, [mode, bracket, settings.defaultRegion, settings.hasApiKey]);
 
-  // Poll spectator live games for other bracket matches every 45s
+  // Poll spectator live games for other bracket matches every 45s (visibility-aware)
   useEffect(() => {
     if (mode !== 'live' || !bracket || !settings.hasApiKey) {
       setLiveGames([]);
@@ -187,17 +189,23 @@ export function App() {
     }
     let active = true;
     const loadLive = () => {
+      if (document.hidden) return;
       fetchLiveBracketGames()
         .then((res) => {
           if (active) setLiveGames(res.liveGames || []);
         })
         .catch(() => {});
     };
+    const onVisibilityChange = () => {
+      if (!document.hidden) loadLive();
+    };
     loadLive();
     const timer = window.setInterval(loadLive, 45_000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       active = false;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [mode, bracket, settings.hasApiKey]);
 

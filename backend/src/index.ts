@@ -4,7 +4,7 @@ import Fastify from 'fastify';
 import fs from 'fs';
 import path from 'path';
 import { flushDbSync, initDb } from './db';
-import { ensureDDragonLoaded } from './ddragon';
+import { ensureDDragonLoaded, initDDragonCache } from './ddragon';
 import { startLcuWatcher } from './lcuWatcher';
 import { registerRoutes } from './routes';
 import { LcuStatus } from './types';
@@ -24,6 +24,7 @@ export async function startClashScoutServer(
   options: StartServerOptions = {}
 ): Promise<{ port: number; close: () => Promise<void> }> {
   initDb(options.dataDir);
+  initDDragonCache(options.dataDir);
 
   const app = Fastify({
     logger: options.isDesktop ? false : { level: 'info' },
@@ -43,6 +44,13 @@ export async function startClashScoutServer(
     await app.register(fastifyStatic, {
       root: publicDir,
       prefix: '/',
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(`${path.sep}assets${path.sep}`) || filePath.includes('/assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+        } else if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
     });
 
     app.setNotFoundHandler((request, reply) => {

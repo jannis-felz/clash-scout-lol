@@ -20,13 +20,17 @@ import {
   TeamScoutingResult,
 } from '../types';
 import { BanPlanner } from './BanPlanner';
-import { LiveDraftAssistant } from './LiveDraftAssistant';
 import { PlayerCard } from './PlayerCard';
-import { SelfScoutPanel } from './SelfScoutPanel';
 import { SynergyBar } from './SynergyBar';
 
 const ClashMatchDetails = lazy(() =>
   import('./ClashMatchDetails').then((m) => ({ default: m.ClashMatchDetails }))
+);
+const SelfScoutPanel = lazy(() =>
+  import('./SelfScoutPanel').then((m) => ({ default: m.SelfScoutPanel }))
+);
+const LiveDraftAssistant = lazy(() =>
+  import('./LiveDraftAssistant').then((m) => ({ default: m.LiveDraftAssistant }))
 );
 
 interface TeamDashboardProps {
@@ -428,15 +432,17 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
         {/* Live Draft Phase-2 Assistant (Ticket 08) */}
         {!team.isOwnTeam && scouting && effectiveChampSelect?.active && (
           <div className="mt-4">
-            <LiveDraftAssistant
-              champSelect={effectiveChampSelect}
-              scouting={scouting}
-              allChampions={allChampions}
-              ddragonVersion={ddragonVersion}
-              isSimulated={!champSelect?.active && simulatingDraft}
-              onAddBan={handleAddBan}
-              onStopSimulation={() => setSimulatingDraft(false)}
-            />
+            <Suspense fallback={null}>
+              <LiveDraftAssistant
+                champSelect={effectiveChampSelect}
+                scouting={scouting}
+                allChampions={allChampions}
+                ddragonVersion={ddragonVersion}
+                isSimulated={!champSelect?.active && simulatingDraft}
+                onAddBan={handleAddBan}
+                onStopSimulation={() => setSimulatingDraft(false)}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -444,10 +450,12 @@ export const TeamDashboard: React.FC<TeamDashboardProps> = ({
         <div className="mt-4 grid grid-cols-1 gap-3 xl:grid-cols-3">
           <div className="xl:col-span-2">
             {team.isOwnTeam && scouting?.selfScoutTargets ? (
-              <SelfScoutPanel
-                targets={scouting.selfScoutTargets}
-                ddragonVersion={ddragonVersion}
-              />
+              <Suspense fallback={null}>
+                <SelfScoutPanel
+                  targets={scouting.selfScoutTargets}
+                  ddragonVersion={ddragonVersion}
+                />
+              </Suspense>
             ) : (
               <BanPlanner
                 bans={draft.bans}
